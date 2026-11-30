@@ -218,7 +218,7 @@ private struct PluginSettingsCard: View {
       HStack(spacing: 4) {
         Text(field.label).font(.system(size: 11))
         if field.required == true {
-          Text("obligatorio").font(.system(size: 8.5))
+          Text("obligatorio · o en .env").font(.system(size: 8.5))
             .foregroundStyle(.orange)
             .padding(.horizontal, 4).padding(.vertical, 1)
             .background(.orange.opacity(0.14), in: Capsule())

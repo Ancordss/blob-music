@@ -35,6 +35,26 @@ from urllib.parse import unquote, urlparse
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8791
 TORZNAB_URL = os.environ.get("TORZNAB_URL", "").rstrip("/")
 TORZNAB_KEY = os.environ.get("TORZNAB_APIKEY", "")
+
+def load_dotenv():
+    """Lee el .env del repo para que los plugins arranquen ya configurados."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(here, "..", "..", ".env"),
+                      os.path.join(os.getcwd(), ".env")):
+        if not os.path.exists(candidate):
+            continue
+        with open(candidate, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip())
+        break
+
+
+load_dotenv()
+
 ENV_TORBOX = os.environ.get("TORBOX_API_KEY", "")
 MAX_TORRENTS = int(os.environ.get("INDEXER_MAX_TORRENTS", "4"))
 BUDGET_SECONDS = float(os.environ.get("INDEXER_BUDGET", "12"))

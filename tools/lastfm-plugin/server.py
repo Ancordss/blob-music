@@ -18,6 +18,26 @@ from urllib.parse import unquote, urlparse
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
 API = "https://ws.audioscrobbler.com/2.0/"
+
+def load_dotenv():
+    """Lee el .env del repo para que los plugins arranquen ya configurados."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(here, "..", "..", ".env"),
+                      os.path.join(os.getcwd(), ".env")):
+        if not os.path.exists(candidate):
+            continue
+        with open(candidate, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip())
+        break
+
+
+load_dotenv()
+
 ENV_KEY = os.environ.get("LASTFM_API_KEY", "")
 PLACEHOLDER = "2a96cbd8b46e442fc41c2b86b821562f"
 

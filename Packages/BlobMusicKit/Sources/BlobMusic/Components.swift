@@ -32,6 +32,7 @@ struct CoverImage: View {
   let url: URL?
   let size: CGFloat
   var cornerRadius: CGFloat = 8
+  var seed: String = ""
 
   var body: some View {
     Group {
@@ -55,13 +56,26 @@ struct CoverImage: View {
     }
   }
 
+  private var hue: Double {
+    let hash = abs(seed.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
+    return Double(hash % 360) / 360
+  }
+
+  private var initials: String {
+    seed.split(separator: " ")
+      .filter { $0.first?.isLetter == true || $0.first?.isNumber == true }
+      .prefix(2)
+      .compactMap { $0.first }.map(String.init).joined().uppercased()
+  }
+
   private var fallback: some View {
-    LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.04)],
+    LinearGradient(colors: [Color(hue: hue, saturation: 0.48, brightness: 0.46),
+                            Color(hue: hue, saturation: 0.62, brightness: 0.20)],
                    startPoint: .topLeading, endPoint: .bottomTrailing)
       .overlay {
-        Image(systemName: "music.note")
-          .font(.system(size: size * 0.28))
-          .foregroundStyle(.white.opacity(0.35))
+        Text(initials)
+          .font(.system(size: size * 0.30, weight: .semibold))
+          .foregroundStyle(.white.opacity(0.75))
       }
   }
 }

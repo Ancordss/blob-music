@@ -139,7 +139,7 @@ struct DashboardView: View {
                 Task { await model.openRecent(played) }
               } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                  CoverImage(url: poster(played.item.poster), size: 96, cornerRadius: 10)
+                  CoverImage(url: poster(played.item.poster), size: 96, cornerRadius: 10, seed: played.item.name)
                   Text(played.item.name)
                     .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
@@ -154,6 +154,7 @@ struct DashboardView: View {
           }
           .padding(.vertical, 2)
         }
+        .defaultScrollAnchor(.leading)
       }
     }
   }
@@ -169,7 +170,7 @@ struct DashboardView: View {
               Task { await model.open(item, pluginId: row.pluginId) }
             } label: {
               VStack(alignment: .leading, spacing: 6) {
-                CoverImage(url: poster(item.poster), size: 132, cornerRadius: 12)
+                CoverImage(url: poster(item.poster), size: 132, cornerRadius: 12, seed: item.name)
                 Text(item.name)
                   .font(.system(size: 12, weight: .medium))
                   .lineLimit(1)
@@ -184,6 +185,7 @@ struct DashboardView: View {
         }
         .padding(.vertical, 2)
       }
+      .defaultScrollAnchor(.leading)
     }
   }
 
@@ -204,7 +206,7 @@ struct TrackRow: View {
       Task { await model.open(item, pluginId: pluginId) }
     } label: {
       HStack(spacing: 10) {
-        CoverImage(url: item.poster.flatMap(URL.init(string:)), size: 36, cornerRadius: 6)
+        CoverImage(url: item.poster.flatMap(URL.init(string:)), size: 36, cornerRadius: 6, seed: item.name)
         VStack(alignment: .leading, spacing: 1) {
           Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
           Text(secondary)
