@@ -1,7 +1,52 @@
 import SwiftUI
+import AppKit
+
+/// Carga la portada con caché y reintento: `AsyncImage` a veces falla al
+/// reconstruirse (cambio de calidad, scroll) y dejaba el hueco con iniciales.
+@MainActor
+final class ArtLoader: ObservableObject {
+  @Published var image: NSImage?
+  private var current: String?
+  nonisolated(unsafe) private static let cache = NSCache<NSString, NSImage>()
+
+  func load(_ raw: String?) {
+    guard let raw, let url = URL(string: raw) else {
+      image = nil
+      current = nil
+      return
+    }
+    if raw == current, image != nil { return }
+    current = raw
+    if let cached = Self.cache.object(forKey: raw as NSString) {
+      image = cached
+      return
+    }
+    image = nil
+    Task {
+      guard let data = await Self.fetch(url) else { return }
+      guard self.current == raw else { return }
+      if let picture = NSImage(data: data) {
+        Self.cache.setObject(picture, forKey: raw as NSString, cost: data.count)
+        image = picture
+      }
+    }
+  }
+
+  private static func fetch(_ url: URL) async -> Data? {
+    for _ in 0..<2 {
+      if let (data, response) = try? await URLSession.shared.data(from: url),
+         ((response as? HTTPURLResponse)?.statusCode ?? 200) < 400 {
+        return data
+      }
+      try? await Task.sleep(nanoseconds: 400_000_000)
+    }
+    return nil
+  }
+}
 
 struct CoverStage: View {
   @EnvironmentObject private var model: AppModel
+  @StateObject private var art = ArtLoader()
 
   var body: some View {
     GeometryReader { geometry in
@@ -27,15 +72,8 @@ struct CoverStage: View {
   @ViewBuilder
   private func cover(side: CGFloat) -> some View {
     Group {
-      if let raw = model.selected?.poster, let url = URL(string: raw) {
-        AsyncImage(url: url) { phase in
-          switch phase {
-          case .success(let image):
-            image.resizable().scaledToFill()
-          default:
-            placeholder
-          }
-        }
+      if let picture = art.image {
+        Image(nsImage: picture).resizable().scaledToFill()
       } else {
         placeholder
       }
@@ -47,6 +85,8 @@ struct CoverStage: View {
     }
     .shadow(color: .black.opacity(0.55), radius: 34, y: 18)
     .shadow(color: model.currentTint.opacity(0.22), radius: 48)
+    .onAppear { art.load(model.selected?.poster) }
+    .onChange(of: model.selected?.poster) { _, poster in art.load(poster) }
   }
 
   private var placeholder: some View {

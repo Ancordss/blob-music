@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Barra inferior del reproductor: píldoras sueltas sobre un degradado que se
-/// funde con el fondo, sin panel ni borde que corte la composición.
+/// Barra inferior del reproductor: píldoras sueltas (como antes) pero al
+/// tamaño del selector Portada/Letra/Cola, sobre un degradado que se funde
+/// con el fondo.
 struct TransportDock: View {
   @EnvironmentObject private var model: AppModel
 
@@ -40,7 +41,7 @@ struct TransportDock: View {
     }
     .padding(.top, 14)
     .padding(.bottom, 20)
-    .frame(maxWidth: .infinity)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .background(alignment: .bottom) {
       LinearGradient(colors: [.clear, .black.opacity(0.30)],
                      startPoint: .top, endPoint: .bottom)
@@ -53,8 +54,8 @@ struct TransportDock: View {
 private extension View {
   func dockPill() -> some View {
     padding(.horizontal, 13)
-      .frame(height: 38)
-      .background(.white.opacity(0.065), in: Capsule())
+      .frame(height: 34)
+      .background(.white.opacity(0.07), in: Capsule())
       .overlay(Capsule().strokeBorder(.white.opacity(0.05)))
   }
 }

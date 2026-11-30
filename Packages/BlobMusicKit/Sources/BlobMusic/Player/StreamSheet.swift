@@ -7,7 +7,7 @@ struct StreamSheet: View {
   var body: some View {
     ZStack(alignment: .bottom) {
       Color.black.opacity(0.22).ignoresSafeArea()
-        .onTapGesture { model.closeStreams() }
+        .onTapGesture { model.dismissStreams() }
 
       VStack(alignment: .leading, spacing: 12) {
         Capsule().fill(.secondary.opacity(0.4)).frame(width: 38, height: 4)
@@ -21,7 +21,7 @@ struct StreamSheet: View {
               .font(.system(size: 11)).foregroundStyle(.secondary)
           }
           Spacer()
-          Button { model.closeStreams() } label: { Image(systemName: "xmark") }
+          Button { model.dismissStreams() } label: { Image(systemName: "xmark") }
             .buttonStyle(.plain).foregroundStyle(.secondary)
         }
 

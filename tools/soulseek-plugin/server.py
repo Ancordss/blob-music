@@ -476,6 +476,7 @@ def live_entry(pick, state=None):
         transferred = state.get("bytesTransferred") or 0
         place = state.get("placeInQueue")
         if transferred <= 0:
+            entry.pop("url", None)
             entry["title"] = ("en cola #%s · %s" % (place, name)
                               if place else "esperando al peer · " + name)
         else:
@@ -507,8 +508,12 @@ def streams_for(raw_id):
                 if pending.get("bitDepth"):
                     entry.setdefault("quality", {})["bitDepth"] = pending["bitDepth"]
                 return [entry]
-        if state and ("Errored" in (state.get("state") or "")
-                      or "Cancelled" in (state.get("state") or "")):
+        state_text = (state or {}).get("state") or ""
+        if state and any(word in state_text for word in
+                         ("Errored", "Cancelled", "Rejected", "Aborted", "Failed")):
+            _downloads.pop(raw_id, None)
+            return []
+        if state is None:
             _downloads.pop(raw_id, None)
             return []
         return [live_entry(pending, state)]

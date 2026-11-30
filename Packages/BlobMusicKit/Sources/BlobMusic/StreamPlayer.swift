@@ -11,9 +11,15 @@ final class StreamPlayer: ObservableObject {
 
   private var player: AVPlayer?
   private var observer: Any?
+  private var statusObserver: NSKeyValueObservation?
+  private var stallWork: DispatchWorkItem?
+  private var currentURL: URL?
+  /// Se avisa cuando la URL no arranca: la app prueba la siguiente fuente.
+  var onFailure: ((URL) -> Void)?
 
   func load(_ url: URL) {
     stop()
+    currentURL = url
     let item = AVPlayerItem(url: url)
     let player = AVPlayer(playerItem: item)
     self.player = player
@@ -23,13 +29,37 @@ final class StreamPlayer: ObservableObject {
     ) { [weak self] time in
       guard let self else { return }
       let seconds = time.seconds
-      if seconds.isFinite { self.positionMs = Int(seconds * 1000) }
+      if seconds.isFinite {
+        self.positionMs = Int(seconds * 1000)
+        if seconds > 0.5 { self.stallWork?.cancel() }
+      }
       if let duration = player.currentItem?.duration.seconds, duration.isFinite, duration > 0 {
         self.durationMs = Int(duration * 1000)
       }
     }
+    statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+      guard item.status == .failed else { return }
+      Task { @MainActor in self?.fail(url) }
+    }
+
+    // Si en 25 s no hay ni un segundo reproducido, se da por muerta.
+    let work = DispatchWorkItem { [weak self] in
+      Task { @MainActor in
+        guard let self, self.currentURL == url, self.positionMs == 0, self.isPlaying else { return }
+        self.fail(url)
+      }
+    }
+    stallWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: work)
+
     player.play()
     isPlaying = true
+  }
+
+  private func fail(_ url: URL) {
+    guard currentURL == url else { return }
+    stop()
+    onFailure?(url)
   }
 
   func toggle() {
@@ -52,6 +82,11 @@ final class StreamPlayer: ObservableObject {
   func stop() {
     if let observer, let player { player.removeTimeObserver(observer) }
     observer = nil
+    statusObserver?.invalidate()
+    statusObserver = nil
+    stallWork?.cancel()
+    stallWork = nil
+    currentURL = nil
     player?.pause()
     player = nil
     isPlaying = false

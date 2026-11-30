@@ -118,6 +118,7 @@ final class AppModel: ObservableObject {
   /// La hoja de fuentes solo aparece si se pide (o si no hay nada reproducible).
   @Published var showStreams = false
   private var autoStarted = false
+  private var attemptedSources = Set<String>()
 
   // Playlists
   @Published var playlists: [Playlist] = []
@@ -208,6 +209,9 @@ final class AppModel: ObservableObject {
       ?? .system
     playlists = PlaylistStore.load()
     client = HTTPPluginClient()
+    player.onFailure = { [weak self] url in
+      Task { @MainActor in await self?.handlePlaybackFailure(url) }
+    }
     playerCancellable = player.objectWillChange.sink { [weak self] _ in
       self?.objectWillChange.send()
     }
@@ -415,6 +419,7 @@ final class AppModel: ObservableObject {
 
     let search = PluginSearch(client: client, registry: registry)
     autoStarted = false
+    attemptedSources = []
 
     // Cada plugin que contesta se aprovecha ya: en cuanto hay algo
     // reproducible suena, sin esperar al indexer (que tarda segundos).
@@ -572,6 +577,7 @@ final class AppModel: ObservableObject {
       return
     }
 
+    attemptedSources.insert(raw)
     let resume = keepPosition ? player.positionMs : 0
     player.load(url)
     if resume > 0 { player.seek(to: resume) }
@@ -588,6 +594,19 @@ final class AppModel: ObservableObject {
     nav = .player
     showStreams = false
     loadTrackInfo()
+  }
+
+  /// Una fuente que no arranca (peer caído, enlace caducado) no debe dejar al
+  /// usuario sin música: se prueba la siguiente y se recuerda lo intentado.
+  private func handlePlaybackFailure(_ url: URL) async {
+    guard let next = streams.first(where: { candidate in
+      guard let raw = candidate.entry.url else { return false }
+      return !attemptedSources.contains(raw)
+    }) else {
+      errorMessage = "ninguna fuente respondió: prueba otra calidad"
+      return
+    }
+    await play(next, keepPosition: true)
   }
 
   /// "Del álbum" y "Recomendado" para el reproductor; los sirve el catálogo
