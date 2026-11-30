@@ -360,16 +360,25 @@ def progress(base, key, folder, pending, track_id):
         if not path:
             return [{"name": "Soulseek",
                      "title": "descargado, pero slskd_downloads no apunta a la carpeta"}]
-        return [local_entry(path, "descargado de Soulseek · ")]
+        entry = local_entry(path, "descargado de Soulseek · ")
+        if pending.get("bitDepth"):
+            entry.setdefault("quality", {})["bitDepth"] = pending["bitDepth"]
+        return [entry]
 
     if "Errored" in state or "Cancelled" in state:
         _downloads.pop(track_id, None)
         return [{"name": "Soulseek", "title": "falló la descarga · vuelve a intentar"}]
 
-    percent = int(100 * transferred / max(total, 1))
+    percent = target.get("percentComplete")
+    if percent is None:
+        percent = 100 * transferred / max(total, 1)
+    name = os.path.basename(pending["filename"].replace("\\", "/"))
+    place = target.get("placeInQueue")
+    if "Queued" in state and place:
+        return [{"name": "Soulseek",
+                 "title": "en cola #%s · %s" % (place, name)}]
     return [{"name": "Soulseek",
-             "title": "descargando %d%% · %s"
-                      % (percent, os.path.basename(pending["filename"]))}]
+             "title": "descargando %d%% · %s" % (int(percent), name)}]
 
 
 def streams_for(raw_id):
@@ -400,12 +409,28 @@ def streams_for(raw_id):
         "transfers/downloads/" + urllib.parse.quote(pick["username"], safe=""),
         [{"filename": pick["filename"], "size": pick["size"]}])
     if not 200 <= status < 300:
-        return [{"name": "Soulseek",
-                 "title": "slskd rechazó la descarga · revisa la sesión"}]
+        # Ya estaba en cola (o el plugin se reinició): se adopta el transfer.
+        existing = existing_transfer(base, key, pick["filename"])
+        if not existing:
+            return [{"name": "Soulseek",
+                     "title": "slskd rechazó la descarga · revisa la sesión"}]
+        pick = existing
 
     _downloads[raw_id] = pick
     return [{"name": "Soulseek",
-             "title": "descargando · " + os.path.basename(pick["filename"])}]
+             "title": "descargando · "
+                      + os.path.basename(pick["filename"].replace("\\", "/"))}]
+
+
+def existing_transfer(base, key, filename):
+    status, data = slskd(base, key, "GET", "transfers/downloads")
+    for user in data or []:
+        for directory in user.get("directories") or []:
+            for file in directory.get("files") or []:
+                if file.get("filename") == filename:
+                    return {"username": user.get("username") or "",
+                            "filename": filename, "size": file.get("size") or 0}
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
