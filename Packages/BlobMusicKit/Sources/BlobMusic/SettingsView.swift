@@ -171,6 +171,7 @@ private struct PluginSettingsCard: View {
           set: { enabled in Task { await model.setPluginEnabled(enabled, for: plugin.id) } }))
           .toggleStyle(.switch)
           .controlSize(.mini)
+          .tint(.green)
         Button("Quitar") { Task { await model.removePlugin(plugin.id) } }
           .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.orange)
       }
