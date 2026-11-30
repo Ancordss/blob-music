@@ -53,6 +53,9 @@ struct RootView: View {
       if model.showAddToPlaylist {
         AddToPlaylistSheet()
       }
+      if model.albumDetail != nil {
+        AlbumSheet()
+      }
     }
   }
 }

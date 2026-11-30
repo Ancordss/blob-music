@@ -222,7 +222,11 @@ struct DashboardView: View {
         HStack(alignment: .top, spacing: 14) {
           ForEach(row.items) { item in
             Button {
-              Task { await model.open(item, pluginId: row.pluginId) }
+              if item.type == "album" {
+                Task { await model.openAlbum(item, pluginId: row.pluginId) }
+              } else {
+                Task { await model.open(item, pluginId: row.pluginId) }
+              }
             } label: {
               VStack(alignment: .leading, spacing: 6) {
                 CoverImage(url: poster(item.poster), size: 132, cornerRadius: 12, seed: item.name)

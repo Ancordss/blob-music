@@ -126,6 +126,12 @@ final class AppModel: ObservableObject {
   @Published var showNewPlaylist = false
   @Published var showAddToPlaylist = false
 
+  // Álbumes
+  @Published var albumDetail: PluginItems.Item?
+  @Published var albumPluginId: String?
+  @Published var albumTracks: [PluginItems.Item] = []
+  @Published var albumLoading = false
+
   // Reproductor
   @Published var mode: PlayerMode = .art
   @Published var nowTitle = "Sin reproducción"
@@ -294,6 +300,27 @@ final class AppModel: ObservableObject {
     let raw = plugin.manifest.configUrl ?? "/"
     let url = URL(string: raw, relativeTo: plugin.base) ?? plugin.base
     NSWorkspace.shared.open(url)
+  }
+
+  // MARK: - álbumes
+
+  func openAlbum(_ item: PluginItems.Item, pluginId: String?) async {
+    albumDetail = item
+    albumPluginId = pluginId
+    albumTracks = []
+    albumLoading = true
+    defer { albumLoading = false }
+    guard let pluginId, let plugin = registry.all.first(where: { $0.id == pluginId }) else { return }
+    let response = try? await client.search(from: PluginTarget(plugin: plugin),
+                                            type: "track", catalogId: "albumtracks",
+                                            query: item.id)
+    albumTracks = response?.items ?? []
+  }
+
+  func playAlbum() async {
+    guard let first = albumTracks.first else { return }
+    albumDetail = nil
+    await open(first, pluginId: albumPluginId)
   }
 
   // MARK: - playlists
