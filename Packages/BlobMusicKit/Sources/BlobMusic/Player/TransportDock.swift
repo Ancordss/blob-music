@@ -1,10 +1,12 @@
 import SwiftUI
 
+/// Barra inferior del reproductor: píldoras sueltas sobre un degradado que se
+/// funde con el fondo, sin panel ni borde que corte la composición.
 struct TransportDock: View {
   @EnvironmentObject private var model: AppModel
 
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 8) {
       Text(model.qualityPillLabel)
         .dockPill()
         .help("Calidad de la fuente en reproducción")
@@ -36,17 +38,23 @@ struct TransportDock: View {
         Text(error).font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1)
       }
     }
-    .padding(10)
+    .padding(.top, 14)
+    .padding(.bottom, 20)
     .frame(maxWidth: .infinity)
-    .glassPanel(base: model.backdropBase, tint: model.currentTint, corner: 20)
-    .padding(.bottom, 22)
+    .background(alignment: .bottom) {
+      LinearGradient(colors: [.clear, .black.opacity(0.30)],
+                     startPoint: .top, endPoint: .bottom)
+        .frame(height: 120)
+        .allowsHitTesting(false)
+    }
   }
 }
 
 private extension View {
   func dockPill() -> some View {
-    padding(.horizontal, 14).frame(height: 46)
-      .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 13))
-      .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(0.08)))
+    padding(.horizontal, 13)
+      .frame(height: 38)
+      .background(.white.opacity(0.065), in: Capsule())
+      .overlay(Capsule().strokeBorder(.white.opacity(0.05)))
   }
 }

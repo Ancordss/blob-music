@@ -45,8 +45,8 @@ struct CoverStage: View {
     .overlay {
       RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.10))
     }
-    .shadow(color: .black.opacity(0.85), radius: 60, y: 40)
-    .shadow(color: model.currentTint.opacity(0.25), radius: 90)
+    .shadow(color: .black.opacity(0.55), radius: 34, y: 18)
+    .shadow(color: model.currentTint.opacity(0.22), radius: 48)
   }
 
   private var placeholder: some View {

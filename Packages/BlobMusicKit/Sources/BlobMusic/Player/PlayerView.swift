@@ -55,12 +55,12 @@ struct PlayerView: View {
             .buttonStyle(.plain)
             .font(.system(size: 11))
             .padding(.horizontal, 14).padding(.vertical, 5)
-            .background(model.mode == mode ? Color.white.opacity(0.16) : .clear, in: Capsule())
-            .foregroundStyle(model.mode == mode ? .primary : .secondary)
+            .background(model.mode == mode ? Color.white.opacity(0.13) : .clear, in: Capsule())
+            .foregroundStyle(model.mode == mode ? Color.primary : Color.secondary.opacity(0.85))
         }
       }
       .padding(3)
-      .background(.white.opacity(0.07), in: Capsule())
+      .background(.white.opacity(0.05), in: Capsule())
       Spacer()
     }
     .padding(.top, 10)
