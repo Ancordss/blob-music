@@ -117,6 +117,7 @@ final class AppModel: ObservableObject {
   @Published var streamsLoading = false
   /// La hoja de fuentes solo aparece si se pide (o si no hay nada reproducible).
   @Published var showStreams = false
+  private var autoStarted = false
 
   // Playlists
   @Published var playlists: [Playlist] = []
@@ -353,16 +354,28 @@ final class AppModel: ObservableObject {
     }
 
     let search = PluginSearch(client: client, registry: registry)
-    let found = await search.streams(type: item.type, id: item.id)
+    autoStarted = false
+
+    // Cada plugin que contesta se aprovecha ya: en cuanto hay algo
+    // reproducible suena, sin esperar al indexer (que tarda segundos).
+    let found = await search.streams(type: item.type, id: item.id) { partial in
+      Task { @MainActor in
+        self.streams = partial
+        guard !self.autoStarted, let best = Self.bestSource(partial) else { return }
+        self.autoStarted = true
+        await self.play(best)
+      }
+    }
+
     streams = found
     streamsLoading = false
-
-    // Se reproduce lo mejor disponible sin preguntar; la hoja solo se abre si
-    // no hay nada reproducible (cola de Soulseek, torrent sin resolver…).
-    if let best = Self.bestSource(found) {
-      await play(best)
-    } else {
-      showStreams = true
+    if !autoStarted {
+      if let best = Self.bestSource(found) {
+        autoStarted = true
+        await play(best)
+      } else {
+        showStreams = true
+      }
     }
   }
 

@@ -8,3 +8,7 @@ DerivedData/
 
 # Configuración de cada plugin (credenciales) — la app no las guarda
 tools/*/config.json
+
+# Caché de portadas del plugin
+# (los datos, no credenciales)
+tools/lastfm-plugin/art-cache.json

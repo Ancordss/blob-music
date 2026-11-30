@@ -213,19 +213,23 @@ def candidates(base, key, artist, title, deadline):
         search_id = cached[1]
     else:
         status, data = slskd(base, key, "POST", "searches", {
-            "searchText": term, "searchTimeout": 4000,
+            "searchText": term, "searchTimeout": 3000,
             "responseLimit": 40, "filterResponses": True})
         if not data or not data.get("id"):
             return []
         search_id = data["id"]
         _searches[term] = (time.time(), search_id)
 
+    started = time.monotonic()
     while True:
         status, data = slskd(base, key, "GET", "searches/%s" % search_id)
         state = (data or {}).get("state") or ""
         if "Completed" in state or "Cancelled" in state or time.monotonic() > deadline:
             break
-        time.sleep(0.4)
+        # Con resultados tempranos ya se puede empezar: no se espera el timeout.
+        if time.monotonic() - started > 1.2 and (data or {}).get("fileCount"):
+            break
+        time.sleep(0.3)
 
     status, data = slskd(base, key, "GET", "searches/%s/responses" % search_id)
     responses = data if isinstance(data, list) else []

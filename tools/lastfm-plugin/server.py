@@ -12,7 +12,9 @@ import base64
 import html
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import sys
+import time
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -118,6 +120,85 @@ MANIFEST = {
 }
 
 _cache = {}
+_art_cache = {}
+_art_dirty = 0
+ART_CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "art-cache.json")
+
+
+def load_art_cache():
+    global _art_cache
+    try:
+        with open(ART_CACHE_PATH, encoding="utf-8") as handle:
+            _art_cache = json.load(handle) or {}
+    except Exception:
+        _art_cache = {}
+
+
+def save_art_cache():
+    global _art_dirty
+    if not _art_dirty:
+        return
+    try:
+        tmp = ART_CACHE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(_art_cache, handle)
+        os.replace(tmp, ART_CACHE_PATH)
+        _art_dirty = 0
+    except Exception:
+        pass
+
+
+load_art_cache()
+
+
+def deezer_art(artist, title):
+    """Portada real vía Deezer (sin clave). Last.fm solo da placeholders."""
+    key = (artist.lower() + "|" + title.lower())
+    if key in _art_cache:
+        return _art_cache[key]
+    art = None
+    try:
+        url = "https://api.deezer.com/search?" + urllib.parse.urlencode(
+            {"q": 'artist:"%s" track:"%s"' % (artist, title), "limit": 1})
+        with urllib.request.urlopen(
+                urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"}),
+                timeout=4) as response:
+            payload = json.load(response)
+        data = payload.get("data") or []
+        if data:
+            album = data[0].get("album") or {}
+            art = album.get("cover_xl") or album.get("cover_big") or album.get("cover_medium")
+    except Exception:
+        art = None
+    _art_cache[key] = art
+    global _art_dirty
+    _art_dirty += 1
+    if _art_dirty >= 20:
+        save_art_cache()
+    if len(_art_cache) > 2000:
+        _art_cache.clear()
+    return art
+
+
+def with_art(items, budget=1.5):
+    """Rellena portadas en paralelo con un presupuesto de tiempo."""
+    missing = [item for item in items if not item.get("poster")]
+    if not missing:
+        return items
+    pool = ThreadPoolExecutor(max_workers=12)
+    futures = {pool.submit(deezer_art, item.get("artist") or "", item.get("name") or ""): item
+               for item in missing}
+    try:
+        for future in as_completed(futures, timeout=max(budget, 0.1)):
+            art = future.result()
+            if art:
+                futures[future]["poster"] = art
+    except Exception:
+        pass
+    # Sin esperar a los que sigan colgados: se cortan y se devuelve ya.
+    pool.shutdown(wait=False, cancel_futures=True)
+    save_art_cache()
+    return items
 
 
 def config_key():
@@ -171,8 +252,8 @@ def as_item(artist, title, images=None):
 def chart(key, limit=24):
     payload = api(key, "chart.gettoptracks", limit=limit)
     tracks = (payload.get("tracks") or {}).get("track") or []
-    return [as_item((t.get("artist") or {}).get("name") or "?",
-                    t.get("name") or "?", t.get("image")) for t in tracks]
+    return with_art([as_item((t.get("artist") or {}).get("name") or "?",
+                              t.get("name") or "?", t.get("image")) for t in tracks])
 
 
 def search(key, term, limit=40):
@@ -180,8 +261,8 @@ def search(key, term, limit=40):
     tracks = (payload.get("results") or {}).get("trackmatches", {}).get("track") or []
     if isinstance(tracks, dict):
         tracks = [tracks]
-    return [as_item((t.get("artist") or "?"), t.get("name") or "?", t.get("image"))
-            for t in tracks]
+    return with_art([as_item((t.get("artist") or "?"), t.get("name") or "?", t.get("image"))
+                     for t in tracks])
 
 
 def meta(key, raw_id):
@@ -199,6 +280,10 @@ def meta(key, raw_id):
     item = as_item((track.get("artist") or {}).get("name") or artist,
                    track.get("name") or title,
                    (album.get("image") if isinstance(album.get("image"), list) else None))
+    if not item.get("poster"):
+        art = deezer_art(item.get("artist") or artist, item["name"])
+        if art:
+            item["poster"] = art
     if track.get("duration"):
         item["durationMs"] = int(track["duration"]) * 1000
     item["album"] = album.get("title")

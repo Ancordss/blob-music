@@ -144,7 +144,11 @@ public struct PluginSearch: Sendable {
     return CatalogResult(items: grouped.items, failures: grouped.failures)
   }
 
-  public func streams(type: String, id: String) async -> [StreamCandidate] {
+  /// `onPartial` se llama cada vez que responde un plugin, con lo que hay
+  /// hasta ese momento ordenado: así se puede empezar a sonar sin esperar al
+  /// indexer lento.
+  public func streams(type: String, id: String,
+                      onPartial: (@Sendable ([StreamCandidate]) -> Void)? = nil) async -> [StreamCandidate] {
     let plugins = registry.plugins(for: id).filter { $0.manifest.servesStreams }
     let client = self.client
     let timeout = self.streamTimeout
@@ -161,6 +165,7 @@ public struct PluginSearch: Sendable {
       }
       for await (pluginId, entries) in group {
         collected.append(contentsOf: entries.map { (pluginId, $0) })
+        onPartial?(StreamAggregator.rank(collected))
       }
     }
     return StreamAggregator.rank(collected)
