@@ -11,6 +11,26 @@ struct TransportDock: View {
       Text(model.sourceLabel)
         .dockPill()
         .help("Plugin que entregó la fuente")
+      Button {
+        model.showSources()
+      } label: {
+        Label("Calidad", systemImage: "slider.horizontal.3")
+          .font(.system(size: 12, weight: .medium))
+          .dockPill()
+      }
+      .buttonStyle(.plain)
+      .disabled(model.streams.isEmpty)
+      .help("Cambiar la fuente sin perder el punto de reproducción")
+      Button {
+        model.showAddToPlaylist = true
+      } label: {
+        Label("Añadir", systemImage: "text.badge.plus")
+          .font(.system(size: 12, weight: .medium))
+          .dockPill()
+      }
+      .buttonStyle(.plain)
+      .disabled(model.selected == nil)
+      .help("Añadir la pista actual a una playlist")
       Spacer(minLength: 0)
       if let error = model.errorMessage {
         Text(error).font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1)

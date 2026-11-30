@@ -33,35 +33,16 @@ struct StreamSheet: View {
         }
 
         ForEach(model.streams, id: \.self) { candidate in
-          let playable = candidate.entry.url != nil
-          HStack(spacing: 12) {
-            Text(String(candidate.pluginId.prefix(2)).uppercased())
-              .font(.system(size: 9)).frame(width: 24, height: 24)
-              .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 2) {
-              Text(candidate.entry.title ?? candidate.label)
-                .font(.system(size: 12.5)).lineLimit(2)
-              Text(candidate.entry.url.map(Self.withoutQuery) ?? candidate.entry.infoHash ?? "—")
-                .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
-              if !playable && candidate.entry.title == nil {
-                Text("sin URL: el plugin debe resolverla con su debrid (Ajustes → Plugins)")
-                  .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.9)).lineLimit(1)
-              }
+          Button {
+            Task {
+              await model.play(candidate, keepPosition: true)
+              model.dismissStreams()
             }
-            Spacer()
-            Text(playable ? "directo" : "torrent")
-              .font(.system(size: 9)).foregroundStyle(.secondary)
-            Button {
-              Task { await model.play(candidate) }
-            } label: {
-              Image(systemName: "play.fill").font(.system(size: 11))
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!playable)
-            .disabled(!playable)
+          } label: {
+            row(candidate)
           }
-          .padding(10)
-          .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
+          .buttonStyle(.plain)
+          .disabled(candidate.entry.url == nil)
         }
 
         if let error = model.errorMessage {
@@ -80,6 +61,37 @@ struct StreamSheet: View {
 
   /// Las URLs de debrid llevan la clave en la query (`?token=…`): en pantalla
   /// se muestra origen y ruta, nunca el secreto.
+
+  @ViewBuilder
+  private func row(_ candidate: StreamCandidate) -> some View {
+    let playable = candidate.entry.url != nil
+    HStack(spacing: 12) {
+      Text(String(candidate.pluginId.prefix(2)).uppercased())
+        .font(.system(size: 9))
+        .frame(width: 24, height: 24)
+        .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+      VStack(alignment: .leading, spacing: 2) {
+        Text(candidate.entry.title ?? candidate.label)
+          .font(.system(size: 12.5)).lineLimit(2)
+        Text(candidate.entry.url.map(Self.withoutQuery) ?? candidate.entry.infoHash ?? "—")
+          .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
+        if !playable && candidate.entry.title == nil {
+          Text("sin URL: el plugin debe resolverla con su debrid (página del plugin)")
+            .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.9)).lineLimit(1)
+        }
+      }
+      Spacer()
+      Text(playable ? "directo" : "torrent")
+        .font(.system(size: 9)).foregroundStyle(.secondary)
+      Image(systemName: playable ? "play.fill" : "exclamationmark.triangle")
+        .font(.system(size: 11))
+        .foregroundStyle(playable ? Color.primary : Color.orange)
+    }
+    .padding(10)
+    .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
+    .contentShape(RoundedRectangle(cornerRadius: 11))
+  }
+
   private static func withoutQuery(_ raw: String) -> String {
     guard let url = URL(string: raw),
           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {

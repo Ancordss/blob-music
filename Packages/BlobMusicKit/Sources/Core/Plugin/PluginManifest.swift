@@ -89,7 +89,7 @@ public struct PluginManifest: Decodable, Hashable, Sendable {
 
 /// Respuesta de `/catalog/{type}/{id}.json` y `/meta/{type}/{id}.json`.
 public struct PluginItems: Decodable, Sendable {
-  public struct Item: Decodable, Hashable, Sendable, Identifiable {
+  public struct Item: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let type: String
     public let name: String
@@ -100,6 +100,17 @@ public struct PluginItems: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
       case id, type, name, poster, artist, album, durationMs
+    }
+
+    public init(id: String, type: String = "track", name: String, poster: String? = nil,
+                artist: String? = nil, album: String? = nil, durationMs: Int? = nil) {
+      self.id = id
+      self.type = type
+      self.name = name
+      self.poster = poster
+      self.artist = artist
+      self.album = album
+      self.durationMs = durationMs
     }
 
     public init(from decoder: Decoder) throws {

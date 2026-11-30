@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Combine
 import SwiftUI
 import Core
 import Playback
@@ -114,6 +115,15 @@ final class AppModel: ObservableObject {
   @Published var selectedPluginId: String?
   @Published var streams: [StreamCandidate] = []
   @Published var streamsLoading = false
+  /// La hoja de fuentes solo aparece si se pide (o si no hay nada reproducible).
+  @Published var showStreams = false
+
+  // Playlists
+  @Published var playlists: [Playlist] = []
+  @Published var playlistDetail: Playlist.ID?
+  @Published var newPlaylistName = ""
+  @Published var showNewPlaylist = false
+  @Published var showAddToPlaylist = false
 
   // Reproductor
   @Published var mode: PlayerMode = .art
@@ -143,6 +153,10 @@ final class AppModel: ObservableObject {
   private static let disabledKey = "disabledPlugins"
   private static let themeKey = "ui.theme"
 
+  /// El reproductor es un `ObservableObject` aparte: sin esto,SwiftUI no
+  /// redibuja la onda ni el tiempo cuando cambia la posición.
+  private var playerCancellable: AnyCancellable?
+
   var isPlaying: Bool { player.isPlaying }
   var positionMs: Int { player.positionMs }
   var durationMs: Int { player.durationMs }
@@ -170,7 +184,11 @@ final class AppModel: ObservableObject {
     disabledIds = Set(UserDefaults.standard.stringArray(forKey: Self.disabledKey) ?? [])
     theme = Theme(rawValue: UserDefaults.standard.string(forKey: Self.themeKey) ?? "")
       ?? .system
+    playlists = PlaylistStore.load()
     client = HTTPPluginClient()
+    playerCancellable = player.objectWillChange.sink { [weak self] _ in
+      self?.objectWillChange.send()
+    }
   }
 
   func bootstrap() async {
@@ -274,6 +292,51 @@ final class AppModel: ObservableObject {
     NSWorkspace.shared.open(url)
   }
 
+  // MARK: - playlists
+
+  func playlist(_ id: Playlist.ID) -> Playlist? {
+    playlists.first { $0.id == id }
+  }
+
+  func createPlaylist() {
+    let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { return }
+    playlists.append(Playlist(name: name))
+    persistPlaylists()
+    newPlaylistName = ""
+    showNewPlaylist = false
+  }
+
+  func deletePlaylist(_ id: Playlist.ID) {
+    playlists.removeAll { $0.id == id }
+    if playlistDetail == id { playlistDetail = nil }
+    persistPlaylists()
+  }
+
+  /// Añade sin duplicados (misma pista, mismo plugin).
+  func addToPlaylist(_ id: Playlist.ID, item: PluginItems.Item, pluginId: String) {
+    guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+    let entry = PlaylistEntry(item: item, pluginId: pluginId)
+    guard !playlists[index].entries.contains(where: { $0.id == entry.id }) else { return }
+    playlists[index].entries.append(entry)
+    persistPlaylists()
+  }
+
+  func removeFromPlaylist(_ id: Playlist.ID, entryId: String) {
+    guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+    playlists[index].entries.removeAll { $0.id == entryId }
+    persistPlaylists()
+  }
+
+  func playPlaylist(_ id: Playlist.ID) async {
+    guard let playlist = playlist(id), let first = playlist.entries.first else { return }
+    await open(first.item, pluginId: first.pluginId)
+  }
+
+  private func persistPlaylists() {
+    PlaylistStore.save(playlists)
+  }
+
   // MARK: - fuentes
 
   func open(_ item: PluginItems.Item, pluginId: String? = nil) async {
@@ -290,8 +353,38 @@ final class AppModel: ObservableObject {
     }
 
     let search = PluginSearch(client: client, registry: registry)
-    streams = await search.streams(type: item.type, id: item.id)
+    let found = await search.streams(type: item.type, id: item.id)
+    streams = found
     streamsLoading = false
+
+    // Se reproduce lo mejor disponible sin preguntar; la hoja solo se abre si
+    // no hay nada reproducible (cola de Soulseek, torrent sin resolver…).
+    if let best = Self.bestSource(found) {
+      await play(best)
+    } else {
+      showStreams = true
+    }
+  }
+
+  /// La mejor fuente reproducible: primero lo que ya está en disco, luego
+  /// calidad, y al final lo que no requiere esperar a un peer.
+  static func bestSource(_ candidates: [StreamCandidate]) -> StreamCandidate? {
+    candidates.filter { $0.entry.url != nil }.max { score($0) < score($1) }
+  }
+
+  private static func score(_ candidate: StreamCandidate) -> Int {
+    var total = 0
+    let title = candidate.entry.title ?? ""
+    if title.hasPrefix("ya descargado en Soulseek") { total += 560 }
+    else if title.hasPrefix("ya descargado") { total += 500 }
+    else if candidate.entry.name == "Tu biblioteca" { total += 450 }
+    else if title.hasPrefix("en vivo") { total += 300 }
+    if let quality = candidate.entry.quality {
+      if quality.codec == "flac" { total += 80 }
+      if let depth = quality.bitDepth { total += depth >= 24 ? 60 : 40 }
+      if let kbps = quality.bitrateKbps { total += min(kbps, 320) / 8 }
+    }
+    return total
   }
 
   func next() async {
@@ -349,19 +442,34 @@ final class AppModel: ObservableObject {
   }
 
   func closeStreams() {
+    showStreams = false
     selected = nil
     streams = []
   }
 
-  func play(_ candidate: StreamCandidate) async {
+  func dismissStreams() {
+    showStreams = false
+  }
+
+  func showSources() {
+    if !streams.isEmpty { showStreams = true }
+  }
+
+  /// `keepPosition` se usa al cambiar de calidad a mitad de la pista: recarga
+  /// la fuente nueva y retoma donde iba.
+  func play(_ candidate: StreamCandidate, keepPosition: Bool = false) async {
     errorMessage = nil
 
     guard let raw = candidate.entry.url, let url = URL(string: raw), url.scheme != nil else {
-      errorMessage = "esa fuente es un torrent: el plugin debe resolverla con su debrid (Ajustes → Plugins)"
+      errorMessage = "esa fuente todavía no entrega audio: espera o elige otra calidad"
+      showStreams = true
       return
     }
 
+    let resume = keepPosition ? player.positionMs : 0
     player.load(url)
+    if resume > 0 { player.seek(to: resume) }
+
     nowTitle = selected?.name ?? candidate.label
     subtitle = [selected?.artist, candidate.pluginId].compactMap { $0 }.joined(separator: " · ")
     qualityPillLabel = candidate.label
@@ -371,7 +479,7 @@ final class AppModel: ObservableObject {
       recordPlayed(item, pluginId: candidate.pluginId)
     }
     nav = .player
-    closeStreams()
+    showStreams = false
   }
 
   func openRecent(_ played: PlayedTrack) async {

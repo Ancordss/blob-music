@@ -10,7 +10,7 @@ Eso es lo que un addon de Stremio hace con `infoHash` + `fileIdx` +
 `behaviorHints.filename`: aquí se resuelve de este lado para que la app solo
 reciba URLs reproducibles.
 
-Config (Ajustes → Plugins → este plugin):
+Config (su propia página en `/`, guardada en config.json):
   torbox_api_key   obligatorio para reproducir; sin él solo se listan hashes.
 Backend de búsqueda:
   TORZNAB_URL + TORZNAB_APIKEY  (Prowlarr/Jackett)   ó torrents-csv por defecto.
@@ -393,7 +393,8 @@ def library_streams(key, artist, title, deadline):
 
 def quality_from_text(text):
     low = text.lower()
-    if "24bit" in low or "24-bit" in low or "hi-res" in low or "hires" in low:
+    if ("24bit" in low or "24-bit" in low or "hi-res" in low or "hires" in low
+            or "24-96" in low or "24/96" in low or "24 96" in low):
         return {"codec": "flac", "bitDepth": 24}
     if "flac" in low or "lossless" in low:
         return {"codec": "flac", "bitDepth": 16}
@@ -516,9 +517,11 @@ def streams_for(raw_id, key, deadline):
         return [{
             "infoHash": result["infoHash"],
             "name": "TorBox",
-            "title": "configura TorBox en el plugin (Ajustes) · " + result["name"][:90],
+            "title": "configura TorBox en la página del indexer · " + result["name"][:90],
             "behaviorHints": {"filename": result["name"]},
         } for result in ranked]
+
+    streams = library_streams(key, artist, title, deadline)
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(resolve_torrent, key, torrent, artist, title, deadline)
                    for torrent in ranked]

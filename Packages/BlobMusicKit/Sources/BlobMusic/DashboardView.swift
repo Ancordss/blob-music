@@ -38,6 +38,8 @@ struct DashboardView: View {
 
         continueListening
 
+        playlistsSection
+
         if model.rows.isEmpty && !model.loadingPlugins {
           Text(model.plugins.isEmpty
             ? "Sin plugins. Instala uno en Ajustes → Plugins."
@@ -55,6 +57,59 @@ struct DashboardView: View {
     }
     .onChange(of: model.searchFocusTick) { _, _ in
       if model.consumeSearchFocus() { searchFocused = true }
+    }
+    .alert("Nueva playlist", isPresented: $model.showNewPlaylist) {
+      TextField("Nombre", text: $model.newPlaylistName)
+      Button("Crear") { model.createPlaylist() }
+      Button("Cancelar", role: .cancel) { model.newPlaylistName = "" }
+    } message: {
+      Text("Después añade pistas desde el menú contextual de cada fila.")
+    }
+  }
+
+  private var playlistsSection: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Text("Playlists")
+          .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        Spacer()
+        Button("Nueva") {
+          model.newPlaylistName = ""
+          model.showNewPlaylist = true
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+      }
+
+      if model.playlists.isEmpty {
+        Text("Crea una y añade pistas con clic derecho → Añadir a playlist.")
+          .font(.system(size: 12)).foregroundStyle(.tertiary)
+      } else {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(alignment: .top, spacing: 14) {
+            ForEach(model.playlists) { playlist in
+              Button {
+                model.playlistDetail = playlist.id
+              } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                  CoverImage(url: poster(playlist.poster), size: 96, cornerRadius: 10,
+                             seed: playlist.name)
+                  Text(playlist.name)
+                    .font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                  Text("\(playlist.entries.count) pista\(playlist.entries.count == 1 ? "" : "s")")
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                .frame(width: 96)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          .padding(.vertical, 2)
+        }
+        .defaultScrollAnchor(.leading)
+      }
     }
   }
 
@@ -220,6 +275,19 @@ struct TrackRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .contextMenu {
+      Menu("Añadir a playlist") {
+        if model.playlists.isEmpty {
+          Button("Crea una playlist en Inicio") {}.disabled(true)
+        } else {
+          ForEach(model.playlists) { playlist in
+            Button(playlist.name) {
+              model.addToPlaylist(playlist.id, item: item, pluginId: pluginId)
+            }
+          }
+        }
+      }
+    }
   }
 
   private var secondary: String {

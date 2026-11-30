@@ -44,8 +44,14 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      if model.selected != nil {
+      if model.showStreams {
         StreamSheet()
+      }
+      if model.playlistDetail != nil {
+        PlaylistSheet()
+      }
+      if model.showAddToPlaylist {
+        AddToPlaylistSheet()
       }
     }
   }

@@ -172,7 +172,8 @@ def extension(name):
 
 def quality_from_text(text):
     low = text.lower()
-    if "24bit" in low or "24-bit" in low or "hi-res" in low or "hires" in low:
+    if ("24bit" in low or "24-bit" in low or "hi-res" in low or "hires" in low
+            or "24-96" in low or "24/96" in low or "24 96" in low):
         return {"codec": "flac", "bitDepth": 24}
     if "flac" in low or "lossless" in low:
         return {"codec": "flac", "bitDepth": 16}
