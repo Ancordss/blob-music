@@ -5,10 +5,9 @@ struct TransportDock: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      Button { model.openSheet() } label: {
+      Button { model.nav = 1 } label: {
         HStack(spacing: 8) {
-          Circle()
-            .fill(model.controller.isBitPerfect ? Color.green : Color.orange)
+          Circle().fill(model.torboxToken.isEmpty ? Color.orange : Color.green)
             .frame(width: 6, height: 6)
           Text(model.qualityPillLabel)
         }
@@ -17,26 +16,12 @@ struct TransportDock: View {
       .help("Ver fuentes")
       .dockPill()
 
-      if model.controller.current != nil {
-        Text(model.routeLabel)
-          .monospacedDigit()
-          .foregroundStyle(model.controller.isBitPerfect ? Color.green : Color.secondary)
-          .dockPill()
-      }
+      Text(model.routeLabel).dockPill()
 
       Spacer(minLength: 0)
 
-      if !model.nextTitle.isEmpty {
-        HStack(spacing: 10) {
-          RoundedRectangle(cornerRadius: 5).fill(model.nextTint).frame(width: 28, height: 28)
-          VStack(alignment: .leading, spacing: 1) {
-            Text("SIGUIENTE")
-              .font(.system(size: 8.5)).tracking(1.4).foregroundStyle(.tertiary)
-            Text(model.nextTitle)
-              .font(.system(size: 11.5)).lineLimit(1)
-          }
-        }
-        .dockPill()
+      if let error = model.errorMessage {
+        Text(error).font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1)
       }
     }
     .padding(10)

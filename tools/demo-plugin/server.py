@@ -13,7 +13,7 @@ import struct
 import sys
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8787
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -159,19 +159,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(MANIFEST)
 
         if path.startswith("/catalog/track/"):
-            catalog_id = path.split("/")[-1].removesuffix(".json")
+            catalog_id = unquote(path.split("/")[-1].removesuffix(".json"))
             items = TRACKS if catalog_id in ("top", "lossless") else []
             return self._json({"metas": items})
 
         if path.startswith("/meta/track/"):
-            track_id = path.split("/")[-1].removesuffix(".json")
+            track_id = unquote(path.split("/")[-1].removesuffix(".json"))
             for track in TRACKS:
                 if track["id"] == track_id:
                     return self._json({"meta": track})
             return self._json({"error": "not found"}, 404)
 
         if path.startswith("/stream/track/"):
-            track_id = path.split("/")[-1].removesuffix(".json")
+            track_id = unquote(path.split("/")[-1].removesuffix(".json"))
             return self._json({"streams": streams_for(track_id)})
 
         if path == "/audio/demo.wav":

@@ -9,145 +9,109 @@ struct PlayerView: View {
       HStack(spacing: 0) {
         Rail()
         VStack(spacing: 0) {
-          topBar
-          stage
-          WaveformScrubber()
-          TransportControls()
-          TransportDock()
+          switch model.nav {
+          case 0: playerScreen
+          case 1: DiscoverView()
+          case 2: SearchView()
+          default: PluginsView()
+          }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      if model.sheetOpen { sheetOverlay }
+      if model.selected != nil {
+        StreamSheet()
+      }
     }
-    .animation(.spring(response: 0.34, dampingFraction: 0.86), value: model.sheetOpen)
-    .onExitCommand { model.sheetOpen = false }
   }
 
-  // MARK: - top
-
-  private var topBar: some View {
-    HStack(spacing: 12) {
-      Text(model.nav.title.uppercased())
-        .font(.system(size: 10.5)).tracking(1.8)
-        .foregroundStyle(.secondary)
-      Spacer(minLength: 8)
-      if model.nav != .library { modePicker }
-      Spacer(minLength: 8)
-      if let errorMessage = model.errorMessage {
-        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-          .font(.system(size: 10.5))
-          .foregroundStyle(.orange)
-          .lineLimit(1)
-          .help(errorMessage)
-      } else {
-        Text(" ").font(.system(size: 10.5))
+  private var playerScreen: some View {
+    VStack(spacing: 0) {
+      modePicker
+      Group {
+        switch model.mode {
+        case .art: CoverStage()
+        case .queue: queueList
+        default: CoverStage()
+        }
       }
+      WaveformScrubber()
+      TransportControls()
+      TransportDock()
     }
-    .padding(.top, 18)
-    .padding(.horizontal, 24)
   }
 
   private var modePicker: some View {
-    HStack(spacing: 2) {
-      ForEach(AppModel.PlayerMode.allCases) { mode in
-        Button(mode.rawValue) {
-          model.mode = mode
-          model.nav = .player
+    HStack {
+      Spacer()
+      HStack(spacing: 2) {
+        ForEach(AppModel.PlayerMode.allCases, id: \.self) { mode in
+          Button(mode.rawValue) { model.mode = mode }
+            .buttonStyle(.plain)
+            .font(.system(size: 11))
+            .padding(.horizontal, 14).padding(.vertical, 5)
+            .background(model.mode == mode ? Color.white.opacity(0.16) : .clear, in: Capsule())
+            .foregroundStyle(model.mode == mode ? .primary : .secondary)
         }
-          .buttonStyle(.plain)
-          .font(.system(size: 11))
-          .padding(.horizontal, 14).padding(.vertical, 5)
-          .background(model.mode == mode ? Color.white.opacity(0.16) : .clear, in: Capsule())
-          .foregroundStyle(model.mode == mode ? .primary : .secondary)
       }
+      .padding(3)
+      .background(.white.opacity(0.07), in: Capsule())
+      Spacer()
     }
-    .padding(3)
-    .background(.white.opacity(0.07), in: Capsule())
+    .padding(.top, 18)
   }
 
-  // MARK: - stage
-
-  @ViewBuilder private var stage: some View {
-    switch model.nav {
-    case .library, .queue:
-      QueueList()
-    case .player, .sources:
-      switch model.mode {
-      case .art: CoverStage()
-      case .lyrics: LyricsView()
-      case .queue: QueueList()
+  private var queueList: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Reproducido").font(.system(size: 22, weight: .semibold))
+      if model.history.isEmpty {
+        Text("Todavía no has reproducido nada").font(.system(size: 13)).foregroundStyle(.secondary)
+      } else {
+        ForEach(Array(model.history.enumerated().reversed()), id: \.offset) { index, title in
+          HStack {
+            Text("\(index + 1)").foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+            Text(title)
+            Spacer()
+          }
+          Divider()
+        }
       }
+      Spacer()
     }
-  }
-
-  // MARK: - hoja de fuentes
-
-  private var sheetOverlay: some View {
-    ZStack {
-      Color.black.opacity(0.35)
-        .ignoresSafeArea()
-        .onTapGesture { model.sheetOpen = false }
-        .transition(.opacity)
-      VStack(spacing: 0) {
-        Spacer(minLength: 0)
-        SourceSheet()
-          .padding(.horizontal, 28)
-          .padding(.bottom, 18)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-      }
-    }
+    .frame(maxWidth: 560)
+    .frame(maxHeight: .infinity)
+    .padding(.top, 40)
   }
 }
 
 private struct Rail: View {
   @EnvironmentObject private var model: AppModel
 
+  private let icons = ["play.circle", "square.grid.2x2", "magnifyingglass", "puzzlepiece.extension"]
+  private let labels = ["Reproductor", "Descubrir", "Buscar", "Plugins"]
+
   var body: some View {
     VStack(spacing: 6) {
-      ForEach(AppModel.NavSection.allCases) { section in
-        Button { select(section) } label: {
-          Image(systemName: section.symbol)
+      ForEach(0..<icons.count, id: \.self) { index in
+        Button { model.nav = index } label: {
+          Image(systemName: icons[index])
             .font(.system(size: 15))
             .frame(width: 38, height: 38)
-            .background(model.nav == section ? Color.white.opacity(0.12) : .clear,
+            .background(model.nav == index ? Color.white.opacity(0.12) : .clear,
                         in: RoundedRectangle(cornerRadius: 11))
-            .foregroundStyle(model.nav == section ? .primary : .secondary)
+            .foregroundStyle(model.nav == index ? .primary : .secondary)
         }
         .buttonStyle(.plain)
-        .help(section.title)
+        .help(labels[index])
       }
-      Spacer(minLength: 0)
-      Button { Task { await model.setDSPEnabled(!model.dspEnabled) } } label: {
-        Image(systemName: "slider.horizontal.3")
-          .font(.system(size: 15))
-          .frame(width: 38, height: 38)
-          .background(model.dspEnabled ? Color.white.opacity(0.12) : .clear,
-                      in: RoundedRectangle(cornerRadius: 11))
-          .foregroundStyle(model.dspEnabled ? .primary : .secondary)
-      }
-      .buttonStyle(.plain)
-      .help(model.dspEnabled ? "Volver a HAL directo" : "Procesar con AVAudioEngine")
-      .padding(.bottom, 8)
+      Spacer()
+      Circle()
+        .fill(model.torboxToken.isEmpty ? Color.orange : Color.green)
+        .frame(width: 7, height: 7)
+        .padding(.bottom, 10)
+        .help(model.debridStatus)
     }
     .padding(.top, 56)
     .frame(width: 64)
     .background(.ultraThinMaterial)
     .overlay(alignment: .trailing) { Divider() }
-  }
-
-  private func select(_ section: AppModel.NavSection) {
-    switch section {
-    case .sources:
-      model.nav = .player
-      model.openSheet()
-    case .queue:
-      model.nav = .queue
-      model.mode = .queue
-    case .library:
-      model.nav = .library
-    case .player:
-      model.nav = .player
-      model.mode = .art
-    }
   }
 }

@@ -23,8 +23,7 @@ struct WaveformScrubber: View {
           let ratio = min(max(value.location.x / geometry.size.width, 0), 1)
           let target = Int(Double(model.durationMs) * ratio)
           Task {
-            try? await model.controller.seek(to: target)
-            model.positionMs = target
+            model.seek(to: target)
           }
         })
       }

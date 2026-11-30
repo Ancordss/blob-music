@@ -5,27 +5,23 @@ struct TransportControls: View {
 
   var body: some View {
     HStack(spacing: 44) {
-      Button { Task { await model.previous() } } label: {
+      Button { } label: {
         Image(systemName: "backward.fill").font(.system(size: 24))
       }
-      .keyboardShortcut(.leftArrow, modifiers: .command)
-      .help("Anterior (⌘←)")
+      .buttonStyle(.plain).disabled(true).opacity(0.3)
 
-      Button { Task { await model.togglePlay() } } label: {
+      Button { model.togglePlay() } label: {
         Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
           .font(.system(size: 32))
-          .contentTransition(.symbolEffect(.replace))
       }
+      .buttonStyle(.plain)
       .keyboardShortcut(.space, modifiers: [])
-      .help(model.isPlaying ? "Pausa (espacio)" : "Reproducir (espacio)")
 
-      Button { Task { await model.next() } } label: {
+      Button { } label: {
         Image(systemName: "forward.fill").font(.system(size: 24))
       }
-      .keyboardShortcut(.rightArrow, modifiers: .command)
-      .help("Siguiente (⌘→)")
+      .buttonStyle(.plain).disabled(true).opacity(0.3)
     }
-    .buttonStyle(.plain)
     .padding(.top, 8)
   }
 }

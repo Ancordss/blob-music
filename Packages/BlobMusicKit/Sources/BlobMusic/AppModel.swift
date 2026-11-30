@@ -1,301 +1,235 @@
 import Foundation
-import Combine
 import SwiftUI
 import Core
-import Playback
-import Providers
+
+struct CatalogRow: Identifiable {
+  let id: String          // pluginId + catalogId
+  let title: String
+  let items: [PluginItems.Item]
+}
 
 @MainActor
 final class AppModel: ObservableObject {
-  enum NavSection: String, CaseIterable, Identifiable {
-    case player, library, queue, sources
-
-    var id: String { rawValue }
-
-    var title: String {
-      switch self {
-      case .player: "Reproductor"
-      case .library: "Biblioteca"
-      case .queue: "Cola"
-      case .sources: "Fuentes"
-      }
-    }
-
-    var symbol: String {
-      switch self {
-      case .player: "play.circle"
-      case .library: "square.grid.2x2"
-      case .queue: "list.bullet"
-      case .sources: "globe"
-      }
-    }
+  enum PlayerMode: String, CaseIterable {
+    case art = "Portada", lyrics = "Letra", queue = "Cola"
   }
 
-  enum PlayerMode: String, CaseIterable, Identifiable {
-    case art = "Portada"
-    case lyrics = "Letra"
-    case queue = "Cola"
+  // Navegación
+  @Published var nav: Int = 1
 
-    var id: String { rawValue }
-  }
+  // Plugins
+  @Published var pluginURLs: [String] = []
+  @Published var plugins: [InstalledPlugin] = []
+  @Published var rows: [CatalogRow] = []
+  @Published var loadingPlugins = false
+  @Published var pluginErrors: [String] = []
 
-  struct SheetSource: Identifiable, Hashable {
-    let id: UUID
-    let providerId: String
-    let providerName: String
-    let badge: String
-    let tierLabel: String
-    let methodLabel: String
-    let isBitPerfect: Bool
-    let source: Source
-  }
+  // Selección y fuentes
+  @Published var selected: PluginItems.Item?
+  @Published var selectedPluginId: String?
+  @Published var streams: [StreamCandidate] = []
+  @Published var streamsLoading = false
+  @Published var resolving = false
 
-  @Published var nav: NavSection = .player
+  // Búsqueda
+  @Published var query = ""
+  @Published var newPluginURL = ""
+  @Published var tokenDraft = ""
+
+  // Reproductor
   @Published var mode: PlayerMode = .art
-  @Published var sheetOpen = false
-  @Published var inspected: Int?
-  @Published var selectedProviderId: String?
-  @Published var lyrics: [LyricLine] = []
-  @Published var positionMs = 0
-  @Published var durationMs = 0
-  @Published var isPlaying = false
-  /// Refleja el backend que de verdad está cargado: si el HAL rechaza el
-  /// archivo, el controlador cae a `procesado` y el interruptor lo muestra.
-  @Published private(set) var dspEnabled = false
+  @Published var nowTitle = "Sin reproducción"
+  @Published var subtitle = "elige una pista en Descubrir"
+  @Published var qualityPillLabel = "—"
+  @Published var currentTint: Color = .teal
+  @Published var errorMessage: String?
+  @Published var history: [String] = []
 
-  @Published private(set) var items: [QueueItem] = []
-  @Published private(set) var libraryPath: URL?
-  @Published private(set) var errorMessage: String?
-  let controller: PlaybackController
-  private let overrideBox = OverrideBox()
-  private var observedItemId: UUID?
+  // Debrid
+  @Published var torboxToken = ""
+  @Published var debridStatus = "sin conectar"
 
-  init(controller: PlaybackController) { self.controller = controller }
+  let player = StreamPlayer()
 
-  // MARK: - derivados
+  private var registry = PluginRegistry()
+  private let client = HTTPPluginClient()
+  private var pendingSource: PluginItems.Item?
 
-  var currentItem: QueueItem? { controller.currentItem }
-
-  var currentTint: Color {
-    guard let title = currentItem?.identity.title else { return .teal }
-    return Self.tint(for: title, saturation: 0.45, brightness: 0.42)
-  }
-
-  static func tint(for title: String, saturation: Double, brightness: Double) -> Color {
-    let hash = title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
-    return Color(hue: Double(hash % 360) / 360, saturation: saturation, brightness: brightness)
-  }
-
-  var nowTitle: String { currentItem?.identity.title ?? "Sin reproducción" }
-  var subtitle: String { currentItem?.identity.artistCredit ?? "blob-music" }
-  var qualityPillLabel: String { controller.current?.source.tier.label ?? "sin fuente" }
-
-  /// Lo que de verdad está pasando en la salida, no lo que el backend promete:
-  /// `bit-perfect` solo con el veredicto del HAL; un archivo flotante en un
-  /// dispositivo float32 da `hog mode` sin la etiqueta.
-  var routeLabel: String {
-    if controller.isBitPerfect { return "bit-perfect" }
-    guard let tier = controller.current?.source.tier else { return "—" }
-    guard controller.mode == .bitPerfect else { return "procesado" }
-    return tier.sampleRateHz > 0
-      ? "hog mode · \(Self.rateLabel(tier.sampleRateHz))"
-      : "hog mode"
-  }
-
-  private static func rateLabel(_ hz: Int) -> String {
-    hz % 1000 == 0 ? "\(hz / 1000)" : String(format: "%.1f", Double(hz) / 1000)
-  }
+  var isPlaying: Bool { player.isPlaying }
+  var positionMs: Int { player.positionMs }
+  var durationMs: Int { player.durationMs }
 
   var nextTitle: String {
-    let next = controller.cursorIndex + 1
-    return items.indices.contains(next) ? items[next].identity.title : ""
+    let index = history.count
+    let items = filteredItems
+    return items.indices.contains(index) ? items[index].name : ""
+  }
+  var nextTint: Color { .gray.opacity(0.5) }
+  var routeLabel: String { torboxToken.isEmpty ? "sin debrid" : "TorBox" }
+
+  var filteredItems: [PluginItems.Item] {
+    let all = rows.flatMap(\.items)
+    guard !query.isEmpty else { return all }
+    return all.filter {
+      $0.name.localizedCaseInsensitiveContains(query)
+        || ($0.artist ?? "").localizedCaseInsensitiveContains(query)
+    }
   }
 
-  var nextTint: Color {
-    let next = controller.cursorIndex + 1
-    guard items.indices.contains(next) else { return .black }
-    return Self.tint(for: items[next].identity.title, saturation: 0.4, brightness: 0.35)
-  }
+  // MARK: - ciclo de vida
 
-  var inspectedTitle: String {
-    guard let index = inspected, items.indices.contains(index) else { return nowTitle }
-    return items[index].identity.title
+  init() {
+    pluginURLs = UserDefaults.standard.stringArray(forKey: "pluginURLs") ?? [
+      "http://127.0.0.1:8787", "http://127.0.0.1:8788",
+    ]
+    torboxToken = Self.loadToken()
+    debridStatus = torboxToken.isEmpty ? "sin conectar" : "conectado"
   }
-
-  var selectedProviderName: String {
-    sheetSources.first { $0.providerId == selectedProviderId }?.providerName ?? "Local"
-  }
-
-  var sheetSources: [SheetSource] {
-    let processed = controller.mode == .processed
-    let index = inspected ?? controller.cursorIndex
-    guard items.indices.contains(index) else { return [] }
-    let backend: ResolutionEnvironment.NativeBackend = processed ? .processed : .bitPerfect
-    let env = ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
-                                    nativeBackend: backend, isOffline: false)
-    return Resolver.resolve(identityId: items[index].identity.id, sources: items[index].sources,
-                            ladder: .standard, overrides: overrideBox.value, env: env)
-      .map { candidate in
-        SheetSource(id: UUID(),
-                    providerId: candidate.source.providerId,
-                    providerName: candidate.source.providerId == "local"
-                      ? "Local" : candidate.source.providerId.capitalized,
-                    badge: String(candidate.source.providerId.prefix(2)).capitalized,
-                    tierLabel: candidate.source.tier.label,
-                    methodLabel: processed ? "AVAudioEngine · procesado" : "HAL · hog mode",
-                    isBitPerfect: candidate.isBitPerfect,
-                    source: candidate.source)
-      }
-  }
-
-  // MARK: - acciones
 
   func bootstrap() async {
-    let root = Self.defaultLibrary
-    libraryPath = root
-    do {
-      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      let files = try await Task.detached(priority: .userInitiated) {
-        try LocalScanner(reader: AVFileTagReader()).scan([root])
-      }.value
-      let built: [QueueItem] = files.map { file in
-        let parsed = EditionParser.parse(file.tags.title)
-        let identity = TrackIdentity(id: UUID(), title: file.tags.title,
-                                     baseTitle: parsed.baseTitle, edition: parsed.edition,
-                                     artistCredit: file.tags.artist,
-                                     artistKey: ArtistKey.normalize(file.tags.artist),
-                                     durationMs: file.tags.durationMs, isrc: nil, mbid: nil,
-                                     confidence: 0.5)
-        let source = Source(providerId: "local", providerRef: file.url.path, tier: file.tier,
-                            method: .localFile, health: .ok, isMeasured: file.isMeasured,
-                            lastVerifiedAt: file.modifiedAt)
-        return QueueItem(identity: identity, sources: [source])
-      }
-      items = built
-      controller.replaceQueue(built, startAt: 0)
-      errorMessage = built.isEmpty ? "Copia audio en ~/Music/blob-music" : nil
-      inspected = built.isEmpty ? nil : 0
-    } catch {
-      errorMessage = "No se pudo escanear: \(error)"
-    }
+    await reloadPlugins()
   }
 
-  func play(_ index: Int) async {
-    guard items.indices.contains(index) else { return }
-    do {
-      _ = try await controller.start(items[index])
-      isPlaying = true
-      errorMessage = nil
-      loadLyrics()
-      await refreshDuration()
-      observedItemId = items[index].id
-    } catch {
-      errorMessage = "\(error)"
-      isPlaying = false
-    }
-  }
-
-  func togglePlay() async {
-    if isPlaying {
-      await controller.pause()
-      isPlaying = false
-    } else if controller.currentItem == nil {
-      await play(controller.cursorIndex)
-    } else {
+  func reloadPlugins() async {
+    loadingPlugins = true
+    pluginErrors = []
+    var registry = PluginRegistry()
+    for raw in pluginURLs {
+      guard let url = URL(string: raw) else { continue }
       do {
-        try await controller.resume()
-        isPlaying = true
-        errorMessage = nil
+        let installed = try await PluginInstaller(client: client).install(from: url)
+        registry.install(installed.manifest, base: installed.base)
       } catch {
-        errorMessage = "\(error)"
-        isPlaying = false
+        pluginErrors.append("\(raw): \(Self.describe(error))")
       }
     }
+    self.registry = registry
+    plugins = registry.all
+    UserDefaults.standard.set(pluginURLs, forKey: "pluginURLs")
+    await loadCatalogs()
+    loadingPlugins = false
   }
 
-  func setDSPEnabled(_ enabled: Bool) async {
-    guard enabled != dspEnabled else { return }
+  func addPlugin(_ raw: String) async {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !pluginURLs.contains(trimmed) else { return }
+    pluginURLs.append(trimmed)
+    await reloadPlugins()
+  }
+
+  func removePlugin(_ id: String) async {
+    pluginURLs.removeAll { $0.contains(id) }
+    await reloadPlugins()
+  }
+
+  private func loadCatalogs() async {
+    let search = PluginSearch(client: client, registry: registry)
+    var collected: [CatalogRow] = []
+    for plugin in registry.enabled {
+      for catalog in plugin.manifest.catalogs {
+        let result = await search.catalog(type: catalog.type, id: catalog.id)
+        if !result.items.isEmpty {
+          collected.append(CatalogRow(
+            id: "\(plugin.id)::\(catalog.id)",
+            title: "\(catalog.name ?? catalog.id) · \(plugin.manifest.name)",
+            items: result.items))
+        }
+      }
+    }
+    rows = collected
+  }
+
+  // MARK: - fuentes
+
+  func open(_ item: PluginItems.Item, pluginId: String? = nil) async {
+    selected = item
+    selectedPluginId = pluginId
+    streams = []
+    streamsLoading = true
+    let search = PluginSearch(client: client, registry: registry)
+    streams = await search.streams(type: item.type, id: item.id)
+    streamsLoading = false
+  }
+
+  func closeStreams() {
+    selected = nil
+    streams = []
+  }
+
+  func play(_ candidate: StreamCandidate) async {
+    errorMessage = nil
+    resolving = true
+    defer { resolving = false }
+
+    guard let link = DebridLink.from(candidate.entry) else {
+      errorMessage = "esa fuente no tiene URL ni hash"
+      return
+    }
+
     do {
-      try await controller.setDSPEnabled(enabled)
-      errorMessage = nil
+      let url: URL
+      switch link.kind {
+      case .directURL(let direct):
+        url = direct
+      case .torrent(let hash, let fileIdx):
+        guard !torboxToken.isEmpty else {
+          errorMessage = "conecta TorBox para reproducir fuentes torrent"
+          return
+        }
+        url = try await TorBoxProvider(token: torboxToken)
+          .resolve(DebridLink(kind: .torrent(infoHash: hash, fileIdx: fileIdx)))
+      }
+
+      player.load(url)
+      nowTitle = selected?.name ?? candidate.label
+      subtitle = [selected?.artist, candidate.pluginId].compactMap { $0 }.joined(separator: " · ")
+      qualityPillLabel = candidate.label
+      currentTint = Self.tint(for: nowTitle)
+      history.append(nowTitle)
+      nav = 0
+      closeStreams()
     } catch {
-      errorMessage = "\(error)"
-    }
-    dspEnabled = controller.mode == .processed
-    loadLyrics()
-    await refreshDuration()
-  }
-
-  func next() async {
-    _ = try? await controller.next()
-    isPlaying = controller.current != nil
-    loadLyrics()
-    await refreshDuration()
-    observedItemId = currentItem?.id
-  }
-
-  func previous() async {
-    _ = try? await controller.previous()
-    isPlaying = controller.current != nil
-    loadLyrics()
-    await refreshDuration()
-    observedItemId = currentItem?.id
-  }
-
-  /// Se llama cuatro veces por segundo desde la app; también recoge los
-  /// cambios de pista que dispara el controlador al terminar una canción.
-  func tick() async {
-    positionMs = await controller.positionMs()
-    if controller.current != nil {
-      let processed = controller.mode == .processed
-      if processed != dspEnabled { dspEnabled = processed }
-    }
-    let itemId = currentItem?.id
-    if itemId != observedItemId {
-      observedItemId = itemId
-      if itemId == nil { isPlaying = false }
-      loadLyrics()
-      await refreshDuration()
-    } else if durationMs == 0 {
-      await refreshDuration()
+      errorMessage = Self.describe(error)
     }
   }
 
-  func refreshDuration() async {
-    durationMs = currentItem?.identity.durationMs ?? 0
+  // MARK: - helper
+
+  func togglePlay() { player.toggle() }
+  func seek(to ms: Int) { player.seek(to: ms) }
+
+  private static func loadToken() -> String {
+    let env = ProcessInfo.processInfo.environment["TORBOX_API_KEY"] ?? ""
+    if !env.isEmpty { return env }
+    let path = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".config/blob-music/torbox.token")
+    return (try? String(contentsOf: path, encoding: .utf8))?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
   }
 
-  func loadLyrics() {
-    guard let path = currentItem?.sources.first(where: { $0.method == .localFile })?.providerRef,
-          let url = LyricsParser.lrcURL(beside: URL(fileURLWithPath: path)),
-          let raw = try? String(contentsOf: url, encoding: .utf8) else {
-      lyrics = []
-      return
+  private static func tint(for text: String) -> Color {
+    let hash = abs(text.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
+    return Color(hue: Double(hash % 360) / 360, saturation: 0.45, brightness: 0.40)
+  }
+
+  static func describe(_ error: Error) -> String {
+    if let debrid = error as? DebridError {
+      switch debrid {
+      case .notCached: return "no está cacheado en TorBox; prueba otra fuente"
+      case .unauthorized: return "TorBox rechazó la clave"
+      case .rateLimited: return "TorBox: límite de peticiones"
+      case .unsupportedLink: return "enlace no soportado"
+      case .rejected(let reason): return reason
+      }
     }
-    lyrics = LyricsParser.parse(raw)
-  }
-
-  func openSheet(_ index: Int? = nil) {
-    inspected = index ?? controller.cursorIndex
-    selectedProviderId = sheetSources.first?.providerId
-    sheetOpen = true
-  }
-
-  func pin() {
-    guard let index = inspected, items.indices.contains(index),
-          let source = sheetSources.first(where: { $0.providerId == selectedProviderId }) else {
-      return
+    if let plugin = error as? PluginError {
+      switch plugin {
+      case .transport(let path): return "plugin inalcanzable: \(path)"
+      case .httpStatus(let code): return "plugin respondió \(code)"
+      case .decoding: return "el plugin devolvió JSON inválido"
+      case .timeout: return "el plugin no respondió a tiempo"
+      }
     }
-    let override = Override(id: UUID(), identityId: items[index].identity.id,
-                            preferredProviderId: source.providerId,
-                            preferredSourceRef: source.source.providerRef,
-                            createdAt: Date(), deletedAt: nil)
-    overrideBox.value.removeAll { $0.identityId == override.identityId }
-    overrideBox.value.append(override)
-    controller.overrides = overrideBox.value
+    return String(describing: error)
   }
-}
-
-final class OverrideBox {
-  var value: [Override] = []
 }

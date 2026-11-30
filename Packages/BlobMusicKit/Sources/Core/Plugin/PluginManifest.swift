@@ -85,7 +85,7 @@ public struct PluginManifest: Decodable, Hashable, Sendable {
 
 /// Respuesta de `/catalog/{type}/{id}.json` y `/meta/{type}/{id}.json`.
 public struct PluginItems: Decodable, Sendable {
-  public struct Item: Decodable, Hashable, Sendable {
+  public struct Item: Decodable, Hashable, Sendable, Identifiable {
     public let id: String
     public let type: String
     public let name: String
