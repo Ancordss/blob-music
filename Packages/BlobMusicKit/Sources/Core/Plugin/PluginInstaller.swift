@@ -14,7 +14,7 @@ public struct PluginInstaller: Sendable {
 
   public func install(from url: URL) async throws -> InstalledPlugin {
     let base = Self.baseURL(from: url)
-    let manifest = try await client.manifest(from: base)
+    let manifest = try await client.manifest(from: PluginTarget(discovering: base))
     guard manifest.servesStreams || manifest.servesCatalogs else {
       throw PluginInstallError.unusable
     }

@@ -46,9 +46,11 @@ public struct PluginManifest: Decodable, Hashable, Sendable {
   public let catalogs: [Catalog]
   public let idPrefixes: [String]?
   public let logo: String?
+  /// Campos que el plugin necesita del usuario. `nil` cuando no pide nada.
+  public let config: [ConfigField]?
 
   private enum CodingKeys: String, CodingKey {
-    case id, version, name, description, resources, types, catalogs, idPrefixes, logo
+    case id, version, name, description, resources, types, catalogs, idPrefixes, logo, config
   }
 
   private struct NamedResource: Decodable {
@@ -65,6 +67,10 @@ public struct PluginManifest: Decodable, Hashable, Sendable {
     catalogs = try container.decodeIfPresent([Catalog].self, forKey: .catalogs) ?? []
     idPrefixes = try container.decodeIfPresent([String].self, forKey: .idPrefixes)
     logo = try container.decodeIfPresent(String.self, forKey: .logo)
+    // Un bloque `config` malformado no puede tumbar el manifiesto: se ignoran
+    // tanto el bloque entero como los campos que no traigan `key`.
+    config = (try? container.decodeIfPresent([Failable<ConfigField>].self, forKey: .config))?
+      .compactMap(\.value)
 
     if let strings = try? container.decode([String].self, forKey: .resources) {
       resources = strings.compactMap(Resource.init(rawValue:))
@@ -141,7 +147,8 @@ public struct PluginItems: Decodable, Sendable {
 extension PluginManifest {
   public init(id: String, version: String, name: String, description: String? = nil,
               resources: [Resource], types: [String], catalogs: [Catalog] = [],
-              idPrefixes: [String]? = nil, logo: String? = nil) {
+              idPrefixes: [String]? = nil, logo: String? = nil,
+              config: [ConfigField]? = nil) {
     self.id = id
     self.version = version
     self.name = name
@@ -151,12 +158,13 @@ extension PluginManifest {
     self.catalogs = catalogs
     self.idPrefixes = idPrefixes
     self.logo = logo
+    self.config = config
   }
 
   public func withPrefixes(_ prefixes: [String]?) -> PluginManifest {
     PluginManifest(id: id, version: version, name: name, description: description,
                    resources: resources, types: types, catalogs: catalogs,
-                   idPrefixes: prefixes, logo: logo)
+                   idPrefixes: prefixes, logo: logo, config: config)
   }
 }
 

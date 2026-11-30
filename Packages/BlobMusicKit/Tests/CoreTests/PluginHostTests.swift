@@ -39,6 +39,10 @@ struct PluginRequestTests {
 
 @Suite("PluginClient")
 struct PluginClientTests {
+  private func target(_ host: String) -> PluginTarget {
+    PluginTarget(id: "p1", base: URL(string: host)!)
+  }
+
   private let manifestJSON = #"""
   { "id": "p1", "version": "1", "name": "P1",
     "resources": ["catalog", "stream"], "types": ["track"],
@@ -47,7 +51,7 @@ struct PluginClientTests {
 
   @Test func fetchesManifest() async throws {
     let client = StubPluginClient(responses: ["manifest.json": Data(manifestJSON.utf8)])
-    let fetched = try await client.manifest(from: URL(string: "https://p1.example")!)
+    let fetched = try await client.manifest(from: target("https://p1.example"))
     #expect(fetched.id == "p1")
     #expect(fetched.servesStreams)
   }
@@ -59,7 +63,7 @@ struct PluginClientTests {
       { "url": "https://cdn/b.mp3", "quality": { "codec": "mp3", "bitrateKbps": 320 } } ] }
     """#
     let client = StubPluginClient(responses: ["stream/track/x.json": Data(json.utf8)])
-    let response = try await client.streams(from: URL(string: "https://p1.example")!,
+    let response = try await client.streams(from: target("https://p1.example"),
                                             type: "track", id: "x")
     let ranked = StreamAggregator.rank(response.streams.map { ("p1", $0) })
     #expect(ranked.first?.entry.quality?.bitDepth == 24)
@@ -68,14 +72,14 @@ struct PluginClientTests {
   @Test func surfacesTransportError() async {
     let client = StubPluginClient(responses: [:], failingPaths: ["manifest.json"])
     await #expect(throws: PluginError.transport("manifest.json")) {
-      _ = try await client.manifest(from: URL(string: "https://p1.example")!)
+      _ = try await client.manifest(from: target("https://p1.example"))
     }
   }
 
   @Test func rejectsUndecodableManifest() async {
     let client = StubPluginClient(responses: ["manifest.json": Data(#"{"id": 1}"#.utf8)])
     await #expect(throws: PluginError.decoding) {
-      _ = try await client.manifest(from: URL(string: "https://p1.example")!)
+      _ = try await client.manifest(from: target("https://p1.example"))
     }
   }
 }
