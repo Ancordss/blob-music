@@ -1361,6 +1361,7 @@ final class AppModel {
     let methodLabel: String
     let isHighRes: Bool
     let isLossy: Bool
+    let isBitPerfect: Bool
     let capabilities: [Capability]
     let source: Source
   }
@@ -1419,6 +1420,7 @@ final class AppModel {
                         methodLabel: dspEnabled ? "AVAudioEngine · procesado" : "HAL · bit-perfect",
                         isHighRes: candidate.source.tier.bitDepth >= 24,
                         isLossy: !candidate.source.tier.isLossless,
+                        isBitPerfect: candidate.isBitPerfect,
                         capabilities: Self.capabilities(for: candidate.capabilities),
                         source: candidate.source)
       }
@@ -1585,7 +1587,9 @@ git add App && git commit -m "feat(app): app model backed by scanner, resolver a
 **Files:**
 - Create: `App/Sources/Shell/RootView.swift`
 - Create: `App/Sources/Shell/TopBar.swift`
-- Create: `App/Sources/Shell/NowPlayingBar.swift`
+- Create: `App/Sources/Shell/TransportBar.swift`
+- Create: `App/Sources/Album/QualitySpine.swift`
+- Create: `App/Sources/Shell/CommandPalette.swift`
 - Create: `App/Sources/Album/AlbumPage.swift`
 - Create: `App/Sources/Album/TrackRow.swift`
 - Create: `App/Sources/Inspector/SourceInspector.swift`
@@ -1594,7 +1598,7 @@ git add App && git commit -m "feat(app): app model backed by scanner, resolver a
 - Create: `App/Sources/Shell/EmptyState.swift`
 - Modify: `App/Sources/BlobMusicApp.swift`
 
-Referencia visual: `docs/mockups/album-inspector.html`. Medidas: inspector 352, artwork 264, chip cápsula de 10 pt, fila 28 pt.
+Referencia visual: `docs/mockups/ui-v2.html` (dirección **instrumento**, ADR 0007). Medidas: sidebar 236, inspector 380, artwork 288, fila 30, micro-etiqueta 9 pt / 0.16 em. Materiales: vibrancy en macOS 14–15, `glassEffect` en 26+; el transporte nunca queda debajo del inspector.
 
 - [ ] **Step 1: App y shell**
 
@@ -1654,7 +1658,7 @@ struct RootView: View {
           }
         }
         Divider()
-        NowPlayingBar()
+        TransportBar()
       }
       .overlay(alignment: .trailing) {
         if model.inspectorOpen && !pushes {
@@ -1724,12 +1728,12 @@ struct TopBar: View {
 
 - [ ] **Step 2: Barra inferior**
 
-`App/Sources/Shell/NowPlayingBar.swift`:
+`App/Sources/Shell/TransportBar.swift`:
 
 ```swift
 import SwiftUI
 
-struct NowPlayingBar: View {
+struct TransportBar: View {
   @Environment(AppModel.self) private var model
 
   var body: some View {
@@ -1852,6 +1856,53 @@ struct AlbumPage: View {
 }
 ```
 
+`App/Sources/Album/QualitySpine.swift`:
+
+```swift
+import SwiftUI
+import Core
+
+/// Dos barras: altura = bit depth, color = sample rate. Lee la calidad
+/// de un álbum entero sin leer un solo número.
+struct QualitySpine: View {
+  let tier: QualityTier?
+
+  var body: some View {
+    HStack(alignment: .bottom, spacing: 2) {
+      Capsule()
+        .fill(.secondary.opacity(tier == nil ? 0.2 : 0.45))
+        .frame(width: 4, height: bitHeight)
+      Capsule()
+        .fill(rateColor)
+        .frame(width: 4, height: rateHeight)
+    }
+    .frame(maxHeight: .infinity, alignment: .bottom)
+    .help(tier?.label ?? "sin fuente")
+  }
+
+  private var bitHeight: CGFloat {
+    switch tier?.bitDepth ?? 0 {
+    case 24...: 15
+    case 16: 9
+    default: 5
+    }
+  }
+
+  private var rateHeight: CGFloat {
+    switch tier?.sampleRateHz ?? 0 {
+    case 88_000...: 15
+    case 44_100...: 9
+    default: 5
+    }
+  }
+
+  private var rateColor: Color {
+    guard let tier else { return .secondary.opacity(0.2) }
+    return tier.sampleRateHz >= 88_000 ? .green : .secondary.opacity(0.45)
+  }
+}
+```
+
 `App/Sources/Album/TrackRow.swift`:
 
 ```swift
@@ -1866,7 +1917,9 @@ struct TrackRow: View {
 
   var body: some View {
     HStack(spacing: 16) {
-      Text("\(index + 1)").frame(width: 32, alignment: .leading)
+      QualitySpine(tier: candidate?.source.tier)
+        .frame(width: 12, height: 18)
+      Text("\(index + 1)").frame(width: 22, alignment: .leading)
         .foregroundStyle(.secondary).font(.system(size: 11.5))
       HStack(spacing: 9) {
         Text(item.identity.title).lineLimit(1)
@@ -1934,8 +1987,18 @@ struct SourceInspector: View {
           Text("ORDENADAS POR QUALITY LADDER")
             .font(.system(size: 9)).tracking(1.3).foregroundStyle(.secondary)
           if let item {
+            HStack(spacing: 6) {
+              Text("FUENTE").frame(maxWidth: .infinity, alignment: .leading)
+              Text("TIER").frame(width: 62, alignment: .trailing)
+              Text("SEEK").frame(width: 26)
+              Text("EQ").frame(width: 26)
+              Text("GAPL").frame(width: 26)
+              Text("BP").frame(width: 22)
+            }
+            .font(.system(size: 8.5)).tracking(1.1).foregroundStyle(.secondary)
+
             ForEach(model.inspectorSources(for: item)) { source in
-              card(source)
+              matrixRow(source)
             }
           }
           Divider().padding(.vertical, 6)
@@ -1977,23 +2040,39 @@ struct SourceInspector: View {
     return candidate.capabilities
   }
 
-  private func card(_ source: AppModel.InspectorSource) -> some View {
+  private static let matrixKeys = ["seek", "EQ / crossfade", "gapless"]
+
+  private func matrixRow(_ source: AppModel.InspectorSource) -> some View {
     let selected = source.providerId == model.selectedProviderId
     return Button { model.selectedProviderId = source.providerId } label: {
-      VStack(alignment: .leading, spacing: 3) {
-        HStack {
-          Text("\(source.providerName) · \(source.tierLabel)")
-            .font(.system(size: 12))
-          Spacer()
-          if selected { Text("✓") }
+      HStack(spacing: 6) {
+        Text(source.providerName)
+          .font(.system(size: 11.5)).lineLimit(1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Text(source.tierLabel)
+          .font(.system(size: 10.5, design: .monospaced))
+          .foregroundStyle(.secondary)
+          .frame(width: 62, alignment: .trailing)
+        ForEach(Self.matrixKeys, id: \.self) { key in
+          let on = source.capabilities.first { $0.name == key }?.enabled == true
+          Text(on ? "✓" : "—")
+            .font(.system(size: 10))
+            .foregroundStyle(on ? .green : .secondary)
+            .frame(width: 26)
         }
-        Text(source.methodLabel).font(.system(size: 10.5)).foregroundStyle(.secondary)
+        Text(source.isBitPerfect ? "✓" : "—")
+          .font(.system(size: 10))
+          .foregroundStyle(source.isBitPerfect ? .green : .secondary)
+          .frame(width: 22)
       }
-      .padding(11)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.vertical, 7)
+      .padding(.horizontal, 6)
+      .contentShape(Rectangle())
       .background(
-        RoundedRectangle(cornerRadius: 6)
-          .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.3))
+        RoundedRectangle(cornerRadius: 8)
+          .fill(selected ? Color.accentColor.opacity(0.12) : .clear)
+          .overlay(RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(selected ? Color.accentColor.opacity(0.5) : .clear))
       )
     }
     .buttonStyle(.plain)

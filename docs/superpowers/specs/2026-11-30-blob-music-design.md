@@ -42,7 +42,8 @@ Por eso V1 construye el núcleo con los dos transports que dan control real (mot
 - Resolver puro con Quality Ladder, Overrides y links de identidad.
 - Real-Debrid: magnet → URL → reproducción en vivo con cache tee a disco.
 - Host de plugins: manifiestos declarativos + scripts out-of-process con permisos.
-- UI editorial (Biblioteca + página de álbum) con inspector de fuentes.
+- UI de instrumento (Biblioteca, álbum con *quality spine*, inspector con matriz de fuentes, paleta `⌘K`).
+- Presencia en el sistema: barra de menús, Centro de control y teclas multimedia, Spotlight, Atajos/Siri, widget, Finder/Dock y Handoff.
 - `State Sync` entre Macs vía CloudKit privado.
 
 ### 2.2 Fuera de V1
@@ -565,37 +566,54 @@ Todo el sync pasa por el protocolo `StateStore` (ADR 0006), implementado por `Cl
 
 ## 11. UI
 
-Dirección: **editorial**. Navegar es una revista; trabajar es el inspector.
+Dirección: **instrumento**. No es una revista ni una tienda: es un instrumento de precisión que además se ve bien. Maqueta: `docs/mockups/ui-v2.html`.
 
-### 11.1 Pantallas
+### 11.1 Principios
 
-1. **Biblioteca** — rejilla de álbumes (artwork 158 pt, `LazyVGrid` adaptable), encabezados en serif, secciones *Recién agregado*, *Artistas*, *Descargas*. Filtro por provider como chips.
-2. **Álbum** — artwork 264 pt, título serif, tracklist `#  TÍTULO  CALIDAD  DURACIÓN`, calidad como botón-chip.
-3. **Inspector** — hoja lateral de 352 pt; tarjetas de fuente con provider, tier, método y capacidades; *Fijar esta fuente*.
-4. **Now Playing** — barra inferior persistente + vista expandida con artwork grande.
-5. **Plugins** — lista, permisos, estado (`active`, `degraded`, `disabled`), *Instalar desde carpeta*.
-6. **Cola** — lista ordenable; cada entrada muestra el `Candidate` elegido y, si falló, el motivo.
+1. **El objeto central es la matriz de fuentes.** El artwork ambienta; el control de calidad manda.
+2. **El color es información.** El wash ambiental sale del artwork; el verde/ámbar sale del estado de calidad. Nada de color decorativo.
+3. **Densidad de instrumento.** Fila de 30 pt, tipografía SF con tracking óptico, números tabulares, micro-etiquetas de 9 pt / 0.16 em.
+4. **Materiales del sistema.** Vibrancy, glass y toolbar nativas. Ningún panel es un rectángulo plano opaco.
+5. **Todo es accionable.** Cada número, chip y punto abre algo: la fila reproduce, el tier abre el inspector, el rate abre el dispositivo.
+6. **Movimiento para explicar jerarquía**, no para decorar: matched geometry al abrir el inspector, crossfade del color ambiental al cambiar de pista, nada que dure más de 220 ms.
 
-### 11.2 Interacción
+### 11.2 Ventana
 
-- Abrir el inspector **no** cambia la reproducción. La fila del chip es el ancla; en ventanas < 1180 pt el inspector se superpone, en ≥ 1180 pt empuja el contenido.
-- *Fijar* escribe un `Override` y actualiza el chip de esa pista en el tracklist; el Now Playing solo cambia si esa pista está sonando.
-- Cambio de fuente en caliente: si la pista está sonando, el `PlaybackController` conserva `positionMs`, hace `load` del nuevo `Candidate` y hace `seek`. Si el nuevo `Candidate` no soporta `seek`, arranca desde el inicio y lo dice.
-- Si el `Candidate` en reproducción pasa a `stale` (RD expiró) a mitad de pista, la reproducción continúa hasta el final del buffer y el siguiente `load` re-resuelve.
-- Atajos: `Space`, `⌘F`, `⌘I`, `⌘→/←`, `⌥⌘Q`.
+`NavigationSplitView` de tres columnas: sidebar 236, contenido, inspector 380. Transporte flotante con glass, anclado abajo y alineado al contenido (nunca encima del inspector).
+
+- **Sidebar**: Biblioteca (Álbum, Álbumes, Artistas, Pistas, Descargas) · Fuentes (Local, RD, Apple, Spotify con punto de estado y conteo) · Sistema (Superficies del OS, Plugins, Ajustes) · mini reproductor al pie.
+- **Álbum**: artwork 288 con wash ambiental, título 38 pt, resumen de fuentes en pills, tracklist `spine · # · título · calidad · fuentes · duración`.
+- **Quality spine**: dos barras de 4 px por pista — altura = bit depth, brillo y color = sample rate. Se lee la calidad de un álbum entero de un vistazo, sin leer texto.
+- **Inspector**: matriz de fuentes (filas = provider, columnas = tier, seek, EQ, gapless, bit-perfect), tarjeta de **ruta activa** con el rate real del dispositivo, y el `QualityLadder` como barras proporcionales.
+- **Paleta (`⌘K`)**: pistas, fuentes y acciones en un solo campo; es la entrada principal para teclado.
+- **Now Playing expandido**: artwork grande sobre el wash, cola a la derecha, medidor solo en el backend procesado.
 
 ### 11.3 Reglas
 
-- El badge de calidad es un botón en toda superficie.
-- `*` cuando el tier efectivo ≠ tier pedido.
-- Si un transporte está `procesado`, se dice y se explica por qué.
+- El badge de calidad es un botón en toda superficie y muestra el tier **medido**; `*` cuando el tier efectivo no es el pedido.
+- Si la ruta está `procesado`, se dice y se explica por qué (DSP activo, hog mode denegado, rate no soportado).
 - Nunca se muestra una capacidad apagada sin motivo visible.
+- Abrir el inspector no cambia la reproducción; *Fijar* escribe un `Override` y actualiza la fila.
 
-### 11.4 Estados vacíos
+### 11.4 Materiales y compatibilidad
 
-Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: "Real-Debrid no está conectado". Sin iCloud: "State Sync deshabilitado". Plugin `degraded`: banner en Plugins, no modal.
+- macOS 26+: `glassEffect` para transporte, inspector y paleta.
+- macOS 14–15: `NSVisualEffectView` (`.hudWindow` / `.sidebar`) + bordes de 1 px con highlight interno. La app no puede requerir 26: el target es 14.
+- Un solo theme por sesión, derivado de `colorScheme`; el wash del artwork ajusta luminosidad sin romper contraste AA en texto.
 
----
+### 11.5 Integración con el sistema
+
+| Superficie | API | Qué aporta |
+|---|---|---|
+| Barra de menús | `MenuBarExtra` | pista actual, calidad real, play/pause, abrir paleta |
+| Centro de control y teclas multimedia | `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter` | la app es el reproductor del sistema, no un reproductor dentro de una app |
+| Spotlight | `CSSearchableIndex` + `NSUserActivity` | encontrar una pista y reproducirla sin abrir la ventana |
+| Atajos y Siri | `AppIntents` + `AppShortcutsProvider` | "Reproducir X desde la mejor fuente" como acción automatizable |
+| Widgets | `WidgetKit` + `AppIntent` | now playing y cola en el escritorio |
+| Finder y Dock | `CFBundleDocumentTypes` (`UTType.audio`), `NSServices`, `applicationDockMenu` | doble clic para reproducir; "Añadir a la cola" desde el menú contextual |
+| Handoff | `NSUserActivity` (`isEligibleForHandoff`) | pasar la pista en curso al iPhone |
+
+Reglas de honestidad del sistema: `MPNowPlayingInfoCenter` publica el `QualityTier` medido, no el prometido; si la ruta deja de ser bit-perfect (AirPlay, agregado de audio del sistema), el Now Playing del sistema lo refleja en el subtítulo, igual que la ventana.
 
 ## 12. Fallos
 
@@ -639,7 +657,8 @@ Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: 
 | **M1 Core** | modelos, `EditionParser`, `artistKey`, identidad, `Resolver`, ladder, overrides, `LocalScanner`, CLI de humo | 32 funciones de test en verde; el CLI resuelve candidatos de una carpeta real |
 | **M1.5 MusicBrainz** | `MusicBrainzProvider`, cache 30 días, rate limit 1 req/s, enriquecimiento ISRC/MBID | corpus de 60 títulos con ediciones |
 | **M2 Playback** | `Transport`, `EngineOutput`, `HALOutput`, `PlaybackController` | FLAC 24/96 con hog mode verificado en `Audio MIDI Setup` |
-| **M3 UI** | Biblioteca, Álbum, Inspector, Now Playing, Cola, atajos (mismo plan que M2) | maqueta HTML implementada; QA de estados vacíos |
+| **M3 UI** | Biblioteca, Álbum con quality spine, Inspector con matriz, paleta `⌘K`, Now Playing (mismo plan que M2) | maqueta `ui-v2.html` implementada; QA de estados vacíos |
+| **M3.5 Sistema** | `MenuBarExtra`, `MPNowPlayingInfoCenter`, Spotlight, `AppIntents`, widget, Finder/Dock, Handoff | la pista suena desde Spotlight y las teclas multimedia controlan la app |
 | **M4 Apple** | `MusicKitTransport`, Library Sync de Apple | cola mixta Apple/local sin desincronización en 30 min |
 | **M5 RD** | provider, tee, medición, `TorrentJob` | pista de RD suena, se cachea y sobrevive a un reinicio offline |
 | **M6 Plugins** | manifiestos, `ScriptHost`, permisos, plugin de ejemplo | plugin roto no tumba la app ni filtra credenciales |
@@ -657,6 +676,7 @@ Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: 
 | SwiftData + CloudKit | conflictos y limitaciones de esquema | esquema plano, sin uniques, tombstones, LWW por registro |
 | ABI de plugins pública | contrato de mantenimiento permanente | versionado (`manifestVersion`) + `initialize` con negociación |
 | Apple Developer Program | bloquea MusicKit | prerrequisito explícito; sin él, M4 no arranca |
+| APIs del sistema cambian por versión | superficies rotas | paths de disponibilidad y degradación: sin widget, sin glass, sin Handoff, el resto sigue |
 
 ---
 
