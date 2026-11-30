@@ -1,21 +1,19 @@
 PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 PKG := Packages/BlobMusicKit
 
-# `make cli -- <carpeta>` pasa la carpeta como argumento posicional al CLI.
-ARGS := $(filter-out test build cli app clean,$(MAKECMDGOALS))
+# Uso: make cli ARGS="demo"   ·   make cli ARGS="install http://127.0.0.1:8787/manifest.json"
+ARGS ?=
 
-.PHONY: test build cli app clean $(ARGS)
+.PHONY: test build cli app demo-plugin clean
 test:
 	swift test --package-path $(PKG) -Xswiftc -plugin-path -Xswiftc $(PLUGINS)
 build:
 	swift build --package-path $(PKG)
 cli:
 	swift run --package-path $(PKG) blobmusic-cli $(ARGS)
-# Las metas posicionales de `make cli -- <carpeta>` no hacen nada por sí solas.
-ifneq ($(ARGS),)
-$(ARGS): ; @true
-endif
 app:
 	swift run --package-path $(PKG) BlobMusic
+demo-plugin:
+	python3 tools/demo-plugin/server.py 8787
 clean:
 	rm -rf $(PKG)/.build

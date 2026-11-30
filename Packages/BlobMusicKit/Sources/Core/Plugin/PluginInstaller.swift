@@ -24,8 +24,10 @@ public struct PluginInstaller: Sendable {
   /// Acepta tanto la URL del manifiesto como la base del plugin.
   static func baseURL(from url: URL) -> URL {
     var base = url.lastPathComponent == "manifest.json" ? url.deletingLastPathComponent() : url
-    while base.absoluteString.hasSuffix("/"), base.path.count > 1 {
-      base = URL(string: String(base.absoluteString.dropLast())) ?? base
+    while base.absoluteString.hasSuffix("/") {
+      guard let trimmed = URL(string: String(base.absoluteString.dropLast())),
+            trimmed.host != nil else { break }
+      base = trimmed
     }
     return base
   }
