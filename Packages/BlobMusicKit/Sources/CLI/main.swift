@@ -10,7 +10,7 @@ func usage() -> Never {
     blobmusic-cli scan <carpeta>            escanea audio local
     blobmusic-cli demo                     plugins de ejemplo y ranking de fuentes
     blobmusic-cli install <url>            valida e instala un plugin por URL
-    blobmusic-cli resolve <url> <track>    instala, busca fuentes y resuelve la mejor con TorBox
+    blobmusic-cli resolve <url> <track>    instala el plugin, busca fuentes y muestra su URL
   """)
   exit(64)
 }
@@ -55,18 +55,22 @@ case "resolve":
         let url = URL(string: arguments[arguments.index(arguments.startIndex, offsetBy: 1)]),
         let trackId = arguments.dropFirst(2).first else { usage() }
 
-  let client = HTTPPluginClient()
+  // El plugin recibe su configuración (clave de debrid incluida) en cada
+  // petición; el CLI lee el mismo almacén que Ajustes.
+  let client = HTTPPluginClient(config: PluginConfigStore())
   let installed = try await PluginInstaller(client: client).install(from: url)
   var registry = PluginRegistry()
   registry.install(installed.manifest, base: installed.base)
 
   let candidates = await PluginSearch(client: client, registry: registry)
     .streams(type: "track", id: trackId)
-  guard let best = candidates.first else {
+  // Un plugin puede publicar torrents que no resolvió: para el CLI cuenta la
+  // mejor fuente que ya sea reproducible (URL directa).
+  guard let best = candidates.first(where: { $0.entry.url != nil }) ?? candidates.first else {
     print("sin fuentes para \(trackId)")
     exit(1)
   }
-  print("mejor fuente: \(best.pluginId) · \(best.label)")
+  print("mejor fuente: \(best.pluginId) · \(best.label)\(best.entry.url == nil ? " (sin resolver)" : "")")
 
   guard let link = DebridLink.from(best.entry) else {
     print("la fuente no tiene URL ni hash")
@@ -75,14 +79,9 @@ case "resolve":
   switch link.kind {
   case .directURL(let direct):
     print("URL directa: \(direct)")
-  case .torrent(let hash, let fileIdx):
-    let token = ProcessInfo.processInfo.environment["TORBOX_API_KEY"]
-      ?? (try? String(contentsOf: FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/blob-music/torbox.token"), encoding: .utf8)) ?? ""
-    guard !token.isEmpty else { print("falta la clave de TorBox"); exit(1) }
-    let resolved = try await TorBoxProvider(token: token.trimmingCharacters(in: .whitespacesAndNewlines))
-      .resolve(DebridLink(kind: .torrent(infoHash: hash, fileIdx: fileIdx)))
-    print("resuelto por TorBox: \(resolved.absoluteString)")
+  case .torrent:
+    print("la fuente es un torrent sin resolver: configura el debrid en el plugin y vuelve a intentar")
+    exit(1)
   }
 
 default:
