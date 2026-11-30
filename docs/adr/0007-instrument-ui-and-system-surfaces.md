@@ -1,12 +1,12 @@
-# UI de instrumento y presencia en las superficies del sistema
+# Reproductor inmersivo con vidrio y presencia en el sistema
 
 ## Contexto
 
-La primera dirección —editorial, tipo Bandcamp— fue rechazada por el usuario: "muy simple". El problema no era el gusto sino el argumento: la app compite contra Spotify y Apple Music, que ya son bonitas, y sólo puede ganar si el control de calidad por pista es el objeto principal y si la app está presente donde el usuario ya está (teclas multimedia, Spotlight, menú, widget), en vez de encerrarse en su ventana.
+Dos direcciones fueron rechazadas: la editorial tipo Bandcamp ("muy simple") y la de instrumento con matriz de fuentes y tarjetas. La referencia aceptada es un reproductor móvil inmersivo: portada grande sobre fondo difuminado del propio artwork, tipografía centrada, waveform scrubbable, controles grandes y píldoras de vidrio. La app compite contra Spotify y Apple Music, así que el valor no puede estar en la densidad de una tabla: está en la inmersión y en que la app viva donde el usuario ya está.
 
 ## Decisión
 
-La UI es un instrumento de tres columnas (sidebar, contenido, inspector) donde el objeto central es la **matriz de fuentes**, no el artwork, con un *quality spine* por pista para leer la calidad de un álbum entero de un vistazo. El color proviene del artwork y del estado; los materiales son los del sistema (vibrancy en 14–15, `glassEffect` en 26+).
+La ventana **es** el reproductor: fondo derivado del artwork difuminado, una superficie por vez (Portada / Letra / Cola), rail de 64 pt, waveform de 96 barras y dock de vidrio. El control de calidad —el diferencial del producto— se mueve a una **hoja** que baja desde el chip de calidad, sin competir con la portada. El color sale del artwork; los materiales son los del sistema (`ultraThinMaterial` en 14–15, `glassEffect` en 26+).
 
 Se integran cinco superficies del sistema en V1: `MenuBarExtra`, `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter`, `CSSearchableIndex`/`NSUserActivity`, `AppIntents` y `WidgetKit`, más tipos de documento y servicios de Finder.
 
@@ -15,4 +15,4 @@ Se integran cinco superficies del sistema en V1: `MenuBarExtra`, `MPNowPlayingIn
 - V1 crece: dos targets nuevos (widget e intents) y un `AppModel` que debe publicar estado a cuatro consumidores externos.
 - `MPNowPlayingInfoCenter` obliga a una sola fuente de verdad del "ahora suena": `PlaybackController`. Cualquier otro publicador es un bug.
 - Se acepta que la app no compile en macOS 14 sin paths de disponibilidad para glass.
-- Rechazado: la dirección editorial (no diferenciaba) y la inmersiva tipo Apple Music (escondía el control que justifica la app).
+- Rechazadas: la editorial (no diferenciaba) y la de instrumento con matriz (demasiado densa para el gusto del usuario). El control de calidad se conserva, pero en una hoja, no en la superficie principal.

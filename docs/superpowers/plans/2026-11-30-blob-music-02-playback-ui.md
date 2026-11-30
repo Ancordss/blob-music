@@ -1343,110 +1343,132 @@ git add Packages && git commit -m "feat(playback): controller with fallback, bac
 ```swift
 import Foundation
 import Observation
+import SwiftUI
 import Core
 import Playback
 
 @MainActor
 @Observable
 final class AppModel {
-  enum NavSection: String, CaseIterable {
-    case album = "Álbum", library = "Biblioteca", queue = "Cola"
-  }
+  enum NavSection: String, CaseIterable { case player, library, queue, sources }
+  enum PlayerMode: String, CaseIterable { case art = "Portada", lyrics = "Letra", queue = "Cola" }
 
-  struct InspectorSource: Identifiable, Hashable {
+  struct SheetSource: Identifiable, Hashable {
     let id: UUID
     let providerId: String
     let providerName: String
+    let badge: String
     let tierLabel: String
     let methodLabel: String
-    let isHighRes: Bool
-    let isLossy: Bool
     let isBitPerfect: Bool
-    let capabilities: [Capability]
     let source: Source
   }
 
-  struct Capability: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let enabled: Bool
-  }
-
-  var section: NavSection = .album
-  var inspectorOpen = false
+  var nav: NavSection = .player
+  var mode: PlayerMode = .art
+  var sheetOpen = false
   var inspected: Int?
   var selectedProviderId: String?
-  var searchText = ""
-
-  private(set) var items: [QueueItem] = []
-  private(set) var libraryPath: URL?
-  private(set) var errorMessage: String?
-  private(set) var isPlaying = false
+  var lyrics: [LyricLine] = []
+  var positionMs = 0
+  var durationMs = 0
+  var isPlaying = false
   var dspEnabled = false {
     didSet { Task { try? await controller.setDSPEnabled(dspEnabled) } }
   }
 
+  private(set) var items: [QueueItem] = []
+  private(set) var libraryPath: URL?
+  private(set) var errorMessage: String?
   let controller: PlaybackController
-  private let overridesBox: Box = Box()
+  private let overrideBox = OverrideBox()
 
-  init(controller: PlaybackController) {
-    self.controller = controller
-  }
+  init(controller: PlaybackController) { self.controller = controller }
 
   // MARK: - derivados
 
-  func candidate(_ item: QueueItem) -> Candidate? {
+  var currentItem: QueueItem? { controller.currentItem }
+
+  var currentTint: Color {
+    guard let title = currentItem?.identity.title else { return .teal }
+    let hash = abs(title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
+    return Color(hue: Double(hash % 360) / 360, saturation: 0.45, brightness: 0.42)
+  }
+
+  var nowTitle: String { currentItem?.identity.title ?? "Sin reproducción" }
+  var subtitle: String { currentItem?.identity.artistCredit ?? "blob-music" }
+  var qualityPillLabel: String { controller.current?.source.tier.label ?? "—" }
+
+  var nextTitle: String {
+    let next = controller.cursorIndex + 1
+    return items.indices.contains(next) ? items[next].identity.title : ""
+  }
+
+  var nextTint: Color {
+    let next = controller.cursorIndex + 1
+    guard items.indices.contains(next) else { return .black }
+    let hash = abs(items[next].identity.title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
+    return Color(hue: Double(hash % 360) / 360, saturation: 0.4, brightness: 0.35)
+  }
+
+  var inspectedTitle: String {
+    guard let index = inspected, items.indices.contains(index) else { return nowTitle }
+    return items[index].identity.title
+  }
+
+  var selectedProviderName: String {
+    sheetSources.first { $0.providerId == selectedProviderId }?.providerName ?? "Local"
+  }
+
+  var sheetSources: [SheetSource] {
+    guard let index = inspected ?? Optional(controller.cursorIndex),
+          items.indices.contains(index) else { return [] }
     let env = ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
                                     nativeBackend: dspEnabled ? .processed : .bitPerfect,
                                     isOffline: false)
-    return Resolver.resolve(identityId: item.identity.id, sources: item.sources,
-                            ladder: .standard, overrides: overridesBox.value, env: env).first
-  }
-
-  func label(_ item: QueueItem) -> String {
-    guard let candidate = candidate(item) else { return "—" }
-    return candidate.source.tier.label
-  }
-
-  func inspectorSources(for item: QueueItem) -> [InspectorSource] {
-    let env = ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
-                                    nativeBackend: dspEnabled ? .processed : .bitPerfect,
-                                    isOffline: false)
-    return Resolver.resolve(identityId: item.identity.id, sources: item.sources,
-                            ladder: .standard, overrides: overridesBox.value, env: env)
+    return Resolver.resolve(identityId: items[index].identity.id, sources: items[index].sources,
+                            ladder: .standard, overrides: overrideBox.value, env: env)
       .map { candidate in
-        InspectorSource(id: UUID(), providerId: candidate.source.providerId,
-                        providerName: "Local", tierLabel: candidate.source.tier.label,
-                        methodLabel: dspEnabled ? "AVAudioEngine · procesado" : "HAL · bit-perfect",
-                        isHighRes: candidate.source.tier.bitDepth >= 24,
-                        isLossy: !candidate.source.tier.isLossless,
-                        isBitPerfect: candidate.isBitPerfect,
-                        capabilities: Self.capabilities(for: candidate.capabilities),
-                        source: candidate.source)
+        SheetSource(id: UUID(),
+                    providerId: candidate.source.providerId,
+                    providerName: candidate.source.providerId == "local" ? "Local" : candidate.source.providerId.capitalized,
+                    badge: String(candidate.source.providerId.prefix(2)).capitalized,
+                    tierLabel: candidate.source.tier.label,
+                    methodLabel: dspEnabled ? "AVAudioEngine · procesado" : "HAL · bit-perfect",
+                    isBitPerfect: candidate.isBitPerfect,
+                    source: candidate.source)
       }
   }
 
-  static func capabilities(for caps: TransportCapabilities) -> [Capability] {
-    [("seek", caps.contains(.seek)), ("gapless", caps.contains(.gapless)),
-     ("rate match", caps.contains(.rateMatch)), ("volumen de app", caps.contains(.appVolume)),
-     ("EQ / crossfade", caps.contains(.equalizer)), ("cola propia", caps.contains(.hostQueue))]
-      .map { Capability(id: $0.0, name: $0.0, enabled: $0.1) }
-  }
-
-  var nowTitle: String {
-    guard let item = controller.currentItem else { return "—" }
-    return "\(item.identity.title) — \(item.identity.artistCredit)"
-  }
-
-  var badgeLabel: String { controller.current?.source.tier.label ?? "—" }
-
-  var subtitle: String {
-    guard let candidate = controller.current else { return "sin reproducción" }
-    let route = controller.isBitPerfect ? "bit-perfect" : (dspEnabled ? "procesado" : "sin hog mode")
-    return "\(candidate.source.tier.label) · Local · \(route)"
-  }
-
   // MARK: - acciones
+
+  func bootstrap() async {
+    libraryPath = Self.defaultLibrary
+    do {
+      try FileManager.default.createDirectory(at: Self.defaultLibrary, withIntermediateDirectories: true)
+      let scan = try await Task.detached(priority: .userInitiated) {
+        try LocalScanner(reader: AVFileTagReader()).scan([Self.defaultLibrary])
+      }.value
+      items = scan.files.map { file in
+        let parsed = EditionParser.parse(file.tags.title)
+        let identity = TrackIdentity(id: UUID(), title: file.tags.title,
+                                     baseTitle: parsed.baseTitle, edition: parsed.edition,
+                                     artistCredit: file.tags.artist,
+                                     artistKey: ArtistKey.normalize(file.tags.artist),
+                                     durationMs: file.tags.durationMs, isrc: nil, mbid: nil,
+                                     confidence: 0.5)
+        let source = Source(providerId: "local", providerRef: file.url.path, tier: file.tier,
+                            method: .localFile, health: .ok, isMeasured: file.isMeasured,
+                            lastVerifiedAt: Date())
+        return QueueItem(identity: identity, sources: [source])
+      }
+      controller.replaceQueue(items, startAt: 0)
+      errorMessage = items.isEmpty ? "Copia audio en ~/Music/blob-music" : nil
+      inspected = items.isEmpty ? nil : 0
+    } catch {
+      errorMessage = "No se pudo escanear: \(error)"
+    }
+  }
 
   func play(_ index: Int) async {
     guard items.indices.contains(index) else { return }
@@ -1454,67 +1476,73 @@ final class AppModel {
       _ = try await controller.start(items[index])
       isPlaying = true
       errorMessage = nil
-    } catch {
-      errorMessage = (error as? TransportError).map(String.init(describing:)) ?? "\(error)"
-      isPlaying = false
-    }
-  }
-
-  func togglePlay() async {
-    if isPlaying {
-      await controller.pause()
-      isPlaying = false
-    } else if controller.currentItem == nil {
-      await play(controller.cursorIndex)
-    } else {
-      try? await controller.resume()
-      isPlaying = true
-    }
-  }
-
-  func next() async {
-    do {
-      _ = try await controller.next()
-      isPlaying = controller.current != nil
+      loadLyrics()
+      await refreshDuration()
     } catch {
       errorMessage = "\(error)"
       isPlaying = false
     }
   }
 
+  func togglePlay() async {
+    if isPlaying {
+      await controller.pause(); isPlaying = false
+    } else if controller.currentItem == nil {
+      await play(controller.cursorIndex)
+    } else {
+      try? await controller.resume(); isPlaying = true
+    }
+  }
+
+  func next() async {
+    _ = try? await controller.next()
+    isPlaying = controller.current != nil
+    loadLyrics(); await refreshDuration()
+  }
+
   func previous() async {
     _ = try? await controller.previous()
+    loadLyrics(); await refreshDuration()
   }
 
-  func openInspector(_ index: Int) {
-    inspected = index
-    selectedProviderId = items.indices.contains(index) ? candidate(items[index])?.source.providerId : nil
-    inspectorOpen = true
+  func tick() async {
+    positionMs = await controller.positionMs()
+    if durationMs == 0 { await refreshDuration() }
   }
 
-  func closeInspector() { inspectorOpen = false }
+  func refreshDuration() async {
+    durationMs = currentItem?.identity.durationMs ?? 0
+  }
+
+  func loadLyrics() {
+    guard let path = currentItem?.sources.first(where: { $0.method == .localFile })?.providerRef,
+          let url = LyricsParser.lrcURL(beside: URL(fileURLWithPath: path)),
+          let raw = try? String(contentsOf: url, encoding: .utf8) else {
+      lyrics = []; return
+    }
+    lyrics = LyricsParser.parse(raw)
+  }
+
+  func openSheet(_ index: Int? = nil) {
+    inspected = index ?? controller.cursorIndex
+    selectedProviderId = sheetSources.first?.providerId
+    sheetOpen = true
+  }
 
   func pin() {
     guard let index = inspected, items.indices.contains(index),
-          let source = selectedSource else { return }
+          let source = sheetSources.first(where: { $0.providerId == selectedProviderId }) else { return }
     let override = Override(id: UUID(), identityId: items[index].identity.id,
                             preferredProviderId: source.providerId,
                             preferredSourceRef: source.source.providerRef,
                             createdAt: Date(), deletedAt: nil)
-    overridesBox.value.removeAll { $0.identityId == override.identityId }
-    overridesBox.value.append(override)
-    controller.overrides = overridesBox.value
-  }
-
-  var selectedSource: InspectorSource? {
-    guard let index = inspected, items.indices.contains(index) else { return nil }
-    let sources = inspectorSources(for: items[index])
-    return sources.first { $0.providerId == selectedProviderId } ?? sources.first
+    overrideBox.value.removeAll { $0.identityId == override.identityId }
+    overrideBox.value.append(override)
+    controller.overrides = overrideBox.value
   }
 }
 
-/// Caja de referencia para mutar overrides desde `@Observable` sin exponer storage.
-final class Box {
+final class OverrideBox {
   var value: [Override] = []
 }
 ```
@@ -1525,48 +1553,16 @@ final class Box {
 
 ```swift
 import Foundation
-import Core
-import Providers
 
 extension AppModel {
   static var defaultLibrary: URL {
     FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Music/blob-music", isDirectory: true)
   }
-
-  func bootstrap() async {
-    libraryPath = Self.defaultLibrary
-    do {
-      try FileManager.default.createDirectory(at: Self.defaultLibrary,
-                                              withIntermediateDirectories: true)
-      let scan = try await Task.detached(priority: .userInitiated) {
-        try LocalScanner(reader: AVFileTagReader()).scan([Self.defaultLibrary])
-      }.value
-      items = scan.files.enumerated().map { index, file in
-        let identity = TrackIdentity(id: UUID(), title: file.tags.title,
-                                     baseTitle: EditionParser.parse(file.tags.title).baseTitle,
-                                     edition: EditionParser.parse(file.tags.title).edition,
-                                     artistCredit: file.tags.artist,
-                                     artistKey: ArtistKey.normalize(file.tags.artist),
-                                     durationMs: file.tags.durationMs,
-                                     isrc: nil, mbid: nil,
-                                     confidence: 0.5)
-        let source = Source(providerId: "local", providerRef: file.url.path,
-                            tier: file.tier, method: .localFile, health: .ok,
-                            isMeasured: file.isMeasured, lastVerifiedAt: Date())
-        _ = index
-        return QueueItem(identity: identity, sources: [source])
-      }
-      controller.replaceQueue(items, startAt: 0)
-      errorMessage = items.isEmpty ? "Carpeta vacía: copia audio en ~/Music/blob-music" : nil
-    } catch {
-      errorMessage = "No se pudo escanear: \(error)"
-    }
-  }
 }
 ```
 
-`file.isMeasured` lo añade el Plan 1 al `ScannedFile`: `true` cuando el reader leyó el ASBD real del archivo.
+El escaneo vive en `bootstrap()` (Task 6) para que el modelo tenga una sola responsabilidad sobre su estado.
 
 - [ ] **Step 3: Verificar compilación del modelo**
 
@@ -1582,25 +1578,166 @@ Expected: `BUILD SUCCEEDED`. Si falla en `Box`, es que `@Observable` no admite `
 git add App && git commit -m "feat(app): app model backed by scanner, resolver and controller"
 ```
 
-### Task 7: Vistas
+### Task 7: Vistas inmersivas
 
 **Files:**
-- Create: `App/Sources/Shell/RootView.swift`
-- Create: `App/Sources/Shell/TopBar.swift`
-- Create: `App/Sources/Shell/TransportBar.swift`
-- Create: `App/Sources/Album/QualitySpine.swift`
-- Create: `App/Sources/Shell/CommandPalette.swift`
-- Create: `App/Sources/Album/AlbumPage.swift`
-- Create: `App/Sources/Album/TrackRow.swift`
-- Create: `App/Sources/Inspector/SourceInspector.swift`
-- Create: `App/Sources/Library/LibraryPage.swift`
-- Create: `App/Sources/Queue/QueueView.swift`
-- Create: `App/Sources/Shell/EmptyState.swift`
+- Create: `App/Sources/Player/PlayerView.swift`
+- Create: `App/Sources/Player/ArtworkBackdrop.swift`
+- Create: `App/Sources/Player/CoverStage.swift`
+- Create: `App/Sources/Player/WaveformScrubber.swift`
+- Create: `App/Sources/Player/LyricsView.swift`
+- Create: `App/Sources/Player/TransportControls.swift`
+- Create: `App/Sources/Player/TransportDock.swift`
+- Create: `App/Sources/Player/SourceSheet.swift`
+- Create: `Packages/BlobMusicKit/Sources/Core/Lyrics.swift`
+- Test: `Packages/BlobMusicKit/Tests/CoreTests/LyricsTests.swift`
 - Modify: `App/Sources/BlobMusicApp.swift`
+- Modify: `App/Sources/AppModel.swift`
 
-Referencia visual: `docs/mockups/ui-v2.html` (dirección **instrumento**, ADR 0007). Medidas: sidebar 236, inspector 380, artwork 288, fila 30, micro-etiqueta 9 pt / 0.16 em. Materiales: vibrancy en macOS 14–15, `glassEffect` en 26+; el transporte nunca queda debajo del inspector.
+Referencia visual: `docs/mockups/ui-v3.html` (dirección **inmersiva con vidrio**, ADR 0007). Medidas: rail 64, portada `min(46vh, 430)`, waveform 560 × 96 barras, dock 760, hoja de fuentes 720. Blur 38 px con `saturate(1.6)`.
 
-- [ ] **Step 1: App y shell**
+- [ ] **Step 1: Test del parser de letras**
+
+`Tests/CoreTests/LyricsTests.swift`:
+
+```swift
+import Testing
+import Foundation
+@testable import Core
+
+@Suite("LyricsTests")
+struct LyricsTests {
+  private let lrc = """
+  [00:12.00]Baby, stay with me instead
+  [00:18.50]I know ya sayin' that you're tired
+  [00:26.10]There's a little dance in ya left
+  """
+
+  @Test func parsesTimedLines() {
+    let lines = LyricsParser.parse(lrc)
+    #expect(lines.count == 3)
+    #expect(lines[1].ms == 18_500)
+    #expect(lines[1].text == "I know ya sayin' that you're tired")
+  }
+
+  @Test func ignoresMetadataTags() {
+    #expect(LyricsParser.parse("[ar:ODESZA]\n[ti:Across the Room]\n[00:01.00]Hola").count == 1)
+  }
+
+  @Test func currentLineFollowsPosition() {
+    let lines = LyricsParser.parse(lrc)
+    #expect(LyricsParser.index(atMs: 20_000, in: lines) == 1)
+    #expect(LyricsParser.index(atMs: 0, in: lines) == 0)
+    #expect(LyricsParser.index(atMs: 99_000, in: lines) == 2)
+  }
+
+  @Test func fileNextToAudioIsFound() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let audio = dir.appendingPathComponent("Song.flac")
+    try Data().write(to: audio)
+    try lrc.write(to: dir.appendingPathComponent("Song.lrc"), atomically: true, encoding: .utf8)
+    #expect(LyricsParser.lrcURL(beside: audio)?.lastPathComponent == "Song.lrc")
+  }
+}
+```
+
+- [ ] **Step 2: Verificar fallo**
+
+Run: `swift test --package-path Packages/BlobMusicKit --filter "LyricsTests/"`
+Expected: error `cannot find 'LyricsParser' in scope`
+
+- [ ] **Step 3: Implementar el parser**
+
+`Sources/Core/Lyrics.swift`:
+
+```swift
+import Foundation
+
+public struct LyricLine: Hashable, Sendable {
+  public let ms: Int
+  public let text: String
+  public init(ms: Int, text: String) { self.ms = ms; self.text = text }
+}
+
+public enum LyricsParser {
+  public static func lrcURL(beside audio: URL) -> URL? {
+    let candidate = audio.deletingPathExtension().appendingPathExtension("lrc")
+    return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+  }
+
+  public static func parse(_ raw: String) -> [LyricLine] {
+    var lines: [LyricLine] = []
+    for line in raw.split(separator: "\n") {
+      guard line.hasPrefix("["),
+            let close = line.firstIndex(of: "]") else { continue }
+      let stamp = line[line.index(after: line.startIndex)..<close]
+      let text = line[line.index(after: close)...].trimmingCharacters(in: .whitespaces)
+      guard text.isEmpty == false, let ms = milliseconds(stamp) else { continue }
+      lines.append(LyricLine(ms: ms, text: text))
+    }
+    return lines.sorted { $0.ms < $1.ms }
+  }
+
+  public static func index(atMs ms: Int, in lines: [LyricLine]) -> Int? {
+    guard !lines.isEmpty else { return nil }
+    var result = 0
+    for (index, line) in lines.enumerated() where line.ms <= ms { result = index }
+    return ms < lines[0].ms ? 0 : result
+  }
+
+  private static func milliseconds(_ stamp: Substring) -> Int? {
+    let parts = stamp.split(separator: ":")
+    guard parts.count == 2,
+          let minutes = Int(parts[0]) else { return nil }
+    let seconds = parts[1].split(separator: ".")
+    guard let whole = Int(seconds[0]) else { return nil }
+    let fraction = seconds.count > 1 ? Int(seconds[1].padding(toLength: 3, withPad: "0", startingAt: 0).prefix(3)) ?? 0 : 0
+    return (minutes * 60 + whole) * 1000 + fraction
+  }
+}
+```
+
+- [ ] **Step 4: Verificar**
+
+Run: `swift test --package-path Packages/BlobMusicKit --filter "LyricsTests/"`
+Expected: `✔ Test run with 4 tests passed`
+
+- [ ] **Step 5: Estado de vista en `AppModel`**
+
+Añadir a `AppModel`:
+
+```swift
+  enum PlayerMode: String, CaseIterable { case art = "Portada", lyrics = "Letra", queue = "Cola" }
+
+  var mode: PlayerMode = .art
+  var sheetOpen = false
+  var lyrics: [LyricLine] = []
+  var positionMs = 0
+  var durationMs = 0
+  var currentTint: Color = .teal   // se deriva del artwork; sin artwork, del hash del título
+  var nextTitle: String = ""
+
+  func loadLyrics() {
+    guard let item = controller.currentItem,
+          let path = item.sources.first(where: { $0.method == .localFile })?.providerRef,
+          let url = LyricsParser.lrcURL(beside: URL(fileURLWithPath: path)),
+          let raw = try? String(contentsOf: url, encoding: .utf8) else {
+      lyrics = []
+      return
+    }
+    lyrics = LyricsParser.parse(raw)
+  }
+
+  func openSheet(_ index: Int) {
+    inspected = index
+    sheetOpen = true
+  }
+```
+
+`currentTint` se calcula en `play(_:)` a partir de las portadas embebidas (`AVAsset.load(.metadata)`); sin portada, un derivado estable del hash del título, para que dos pistas distintas no compartan fondo.
+
+- [ ] **Step 6: App raíz y reloj de reproducción**
 
 `App/Sources/BlobMusicApp.swift`:
 
@@ -1614,9 +1751,7 @@ struct BlobMusicApp: App {
 
   init() {
     let controller = PlaybackController(
-      transportFactory: { backend in
-        backend == .bitPerfect ? HALOutput() : EngineOutput()
-      },
+      transportFactory: { backend in backend == .bitPerfect ? HALOutput() : EngineOutput() },
       environment: { backend in
         ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
                               nativeBackend: backend, isOffline: false)
@@ -1626,579 +1761,436 @@ struct BlobMusicApp: App {
 
   var body: some Scene {
     WindowGroup {
-      RootView()
+      PlayerView()
         .environment(model)
-        .frame(minWidth: 1_100, minHeight: 700)
+        .frame(minWidth: 900, minHeight: 620)
         .task { await model.bootstrap() }
+        .task {
+          while !Task.isCancelled {
+            await model.tick()
+            try? await Task.sleep(nanoseconds: 250_000_000)
+          }
+        }
     }
     .windowStyle(.hiddenTitleBar)
   }
 }
 ```
 
-`App/Sources/Shell/RootView.swift`:
+- [ ] **Step 7: Raíz**
+
+`App/Sources/Player/PlayerView.swift`:
 
 ```swift
 import SwiftUI
 
-struct RootView: View {
+struct PlayerView: View {
   @Environment(AppModel.self) private var model
 
   var body: some View {
-    GeometryReader { geometry in
-      let pushes = geometry.size.width >= 1_180
-      VStack(spacing: 0) {
-        TopBar()
-        Divider()
-        HStack(spacing: 0) {
-          content.frame(maxWidth: .infinity, maxHeight: .infinity)
-          if model.inspectorOpen && pushes {
-            Divider()
-            SourceInspector().frame(width: 352)
-          }
-        }
-        Divider()
-        TransportBar()
-      }
-      .overlay(alignment: .trailing) {
-        if model.inspectorOpen && !pushes {
-          ZStack(alignment: .trailing) {
-            Color.black.opacity(0.32).ignoresSafeArea()
-              .onTapGesture { model.closeInspector() }
-            SourceInspector().frame(width: 352).background(.background)
-          }
+    ZStack {
+      ArtworkBackdrop(tint: model.currentTint)
+      HStack(spacing: 0) {
+        Rail()
+        VStack(spacing: 0) {
+          topBar
+          stage
+          WaveformScrubber()
+          TransportControls()
+          TransportDock()
         }
       }
-      .animation(.easeOut(duration: 0.18), value: model.inspectorOpen)
     }
-    .onExitCommand { model.closeInspector() }
+    .sheet(isPresented: Binding(get: { model.sheetOpen }, set: { model.sheetOpen = $0 })) {
+      SourceSheet()
+        .presentationDetents([.medium, .large])
+        .presentationBackground(.ultraThinMaterial)
+    }
+    .onExitCommand { model.sheetOpen = false }
   }
 
-  @ViewBuilder private var content: some View {
-    switch model.section {
-    case .album: AlbumPage()
-    case .library: LibraryPage()
-    case .queue: QueueView()
+  private var topBar: some View {
+    HStack {
+      Spacer()
+      HStack(spacing: 2) {
+        ForEach(AppModel.PlayerMode.allCases, id: \.self) { mode in
+          Button(mode.rawValue) { model.mode = mode }
+            .buttonStyle(.plain)
+            .font(.system(size: 11))
+            .padding(.horizontal, 14).padding(.vertical, 5)
+            .background(model.mode == mode ? Color.white.opacity(0.16) : .clear, in: Capsule())
+            .foregroundStyle(model.mode == mode ? .primary : .secondary)
+        }
+      }
+      .padding(3)
+      .background(.white.opacity(0.07), in: Capsule())
+      Spacer()
+    }
+    .padding(.top, 18).padding(.horizontal, 24)
+  }
+
+  @ViewBuilder private var stage: some View {
+    switch model.mode {
+    case .art: CoverStage()
+    case .lyrics: LyricsView()
+    case .queue: QueueList()
     }
   }
 }
-```
 
-`App/Sources/Shell/TopBar.swift`:
-
-```swift
-import SwiftUI
-
-struct TopBar: View {
+private struct Rail: View {
   @Environment(AppModel.self) private var model
+  @State private var section = 0
 
   var body: some View {
-    HStack(spacing: 26) {
-      (Text("blob").bold() + Text("·").foregroundStyle(.tint) + Text("music").bold())
-        .font(.system(size: 14.5))
-      ForEach(AppModel.NavSection.allCases, id: \.self) { section in
-        Button(section.rawValue) {
-          model.section = section
-          if section != .album { model.closeInspector() }
+    VStack(spacing: 6) {
+      ForEach(0..<4, id: \.self) { index in
+        Button { section = index } label: {
+          Image(systemName: ["play.circle", "square.grid.2x2", "list.bullet", "globe"][index])
+            .font(.system(size: 15))
+            .frame(width: 38, height: 38)
+            .background(section == index ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .foregroundStyle(section == index ? .primary : .secondary)
         }
         .buttonStyle(.plain)
-        .font(.system(size: 12.5))
-        .foregroundStyle(model.section == section ? .primary : .secondary)
       }
       Spacer()
-      TextField("Buscar…", text: Binding(get: { model.searchText },
-                                         set: { model.searchText = $0 }))
-        .textFieldStyle(.roundedBorder)
-        .frame(width: 260)
-      Toggle("DSP", isOn: Binding(get: { model.dspEnabled },
-                                  set: { model.dspEnabled = $0 }))
-        .toggleStyle(.switch)
-        .font(.system(size: 11))
-      Button { model.inspectorOpen.toggle() } label: {
-        Image(systemName: "sidebar.trailing")
+      Button { model.sheetOpen = true } label: {
+        Image(systemName: "slider.horizontal.3").font(.system(size: 15))
       }
       .buttonStyle(.plain)
-      .keyboardShortcut("i", modifiers: .command)
-    }
-    .padding(.horizontal, 24)
-    .frame(height: 56)
-  }
-}
-```
-
-- [ ] **Step 2: Barra inferior**
-
-`App/Sources/Shell/TransportBar.swift`:
-
-```swift
-import SwiftUI
-
-struct TransportBar: View {
-  @Environment(AppModel.self) private var model
-
-  var body: some View {
-    HStack(spacing: 20) {
-      HStack(spacing: 12) {
-        RoundedRectangle(cornerRadius: 3).strokeBorder(.quaternary)
-          .frame(width: 42, height: 42)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(model.nowTitle).font(.system(size: 12.5)).lineLimit(1)
-          Text(model.subtitle).font(.system(size: 10.5))
-            .foregroundStyle(.secondary).lineLimit(1)
-        }
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-
-      HStack(spacing: 14) {
-        Button { Task { await model.previous() } } label: {
-          Image(systemName: "backward.end.fill")
-        }
-        .keyboardShortcut(.leftArrow, modifiers: .command)
-
-        Button { Task { await model.togglePlay() } } label: {
-          Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-        }
-        .keyboardShortcut(.space, modifiers: [])
-
-        Button { Task { await model.next() } } label: {
-          Image(systemName: "forward.end.fill")
-        }
-        .keyboardShortcut(.rightArrow, modifiers: .command)
-
-        Text(model.errorMessage ?? "")
-          .font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1)
-      }
-      .buttonStyle(.plain)
-      .frame(width: 360)
-
-      VStack(alignment: .trailing, spacing: 4) {
-        Text(model.badgeLabel)
-          .font(.system(size: 10))
-          .padding(.horizontal, 9).padding(.vertical, 3)
-          .overlay(Capsule().strokeBorder(.tint))
-          .foregroundStyle(.tint)
-        Text(model.controller.isBitPerfect ? "bit-perfect" : "procesado")
-          .font(.system(size: 9.5)).foregroundStyle(.secondary)
-      }
-      .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-    .padding(.horizontal, 24)
-    .frame(height: 76)
-    .background(.bar)
-  }
-}
-```
-
-- [ ] **Step 3: Álbum**
-
-`App/Sources/Album/AlbumPage.swift`:
-
-```swift
-import SwiftUI
-
-struct AlbumPage: View {
-  @Environment(AppModel.self) private var model
-
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 26) {
-        header
-        if model.items.isEmpty {
-          EmptyState(text: model.errorMessage ?? "Copia audio en ~/Music/blob-music")
-        } else {
-          rows
-        }
-      }
-      .padding(32)
-    }
-  }
-
-  private var header: some View {
-    HStack(alignment: .bottom, spacing: 36) {
-      RoundedRectangle(cornerRadius: 3).strokeBorder(.quaternary)
-        .frame(width: 264, height: 264)
-      VStack(alignment: .leading, spacing: 8) {
-        Text("CARPETA").font(.system(size: 9.5)).tracking(1.4)
-          .foregroundStyle(.secondary)
-        Text(model.libraryPath?.lastPathComponent ?? "blob-music")
-          .font(.system(size: 40, design: .serif))
-        Text("\(model.items.count) pistas").font(.system(size: 12.5))
-          .foregroundStyle(.secondary)
-        HStack(spacing: 10) {
-          Button("Reproducir") { Task { await model.play(model.controller.cursorIndex) } }
-            .buttonStyle(.borderedProminent)
-          Button("Siguiente") { Task { await model.next() } }.buttonStyle(.bordered)
-          Button("Fuentes") { model.openInspector(model.controller.cursorIndex) }
-            .buttonStyle(.bordered)
-        }
-        .padding(.top, 8)
-      }
-    }
-  }
-
-  private var rows: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 16) {
-        Text("#").frame(width: 32, alignment: .leading)
-        Text("TÍTULO").frame(maxWidth: .infinity, alignment: .leading)
-        Text("CALIDAD").frame(width: 118, alignment: .trailing)
-        Text("DUR.").frame(width: 56, alignment: .trailing)
-      }
-      .font(.system(size: 9.5)).tracking(1.3).foregroundStyle(.secondary)
+      .foregroundStyle(.secondary)
       .padding(.bottom, 8)
-      Divider()
-      ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-        TrackRow(index: index, item: item)
-      }
     }
-    .font(.system(size: 12.5))
+    .padding(.top, 56)
+    .frame(width: 64)
+    .background(.ultraThinMaterial)
+    .overlay(alignment: .trailing) { Divider() }
   }
 }
 ```
 
-`App/Sources/Album/QualitySpine.swift`:
+- [ ] **Step 8: Fondo, portada y waveform**
+
+`App/Sources/Player/ArtworkBackdrop.swift`:
+
+```swift
+import SwiftUI
+
+struct ArtworkBackdrop: View {
+  let tint: Color
+
+  var body: some View {
+    ZStack {
+      LinearGradient(colors: [tint.opacity(0.55), tint.opacity(0.18), .black],
+                     startPoint: .top, endPoint: .bottom)
+        .blur(radius: 90)
+        .scaleEffect(1.3)
+      RadialGradient(colors: [tint.opacity(0.35), .clear],
+                     center: .init(x: 0.5, y: 0.28), startRadius: 40, endRadius: 720)
+      LinearGradient(colors: [.black.opacity(0.30), .clear, .black.opacity(0.88)],
+                     startPoint: .top, endPoint: .bottom)
+    }
+    .ignoresSafeArea()
+  }
+}
+```
+
+`App/Sources/Player/CoverStage.swift`:
+
+```swift
+import SwiftUI
+
+struct CoverStage: View {
+  @Environment(AppModel.self) private var model
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      RoundedRectangle(cornerRadius: 22)
+        .fill(LinearGradient(colors: [model.currentTint, .black.opacity(0.85)],
+                             startPoint: .top, endPoint: .bottom))
+        .overlay(alignment: .bottomLeading) {
+          Text("BLOB-MUSIC").font(.system(size: 9)).tracking(2.2)
+            .foregroundStyle(.white.opacity(0.55)).padding(16)
+        }
+        .frame(width: 430, height: 430)
+        .shadow(color: .black.opacity(0.85), radius: 60, y: 40)
+        .shadow(color: model.currentTint.opacity(0.25), radius: 90)
+      Text(model.nowTitle)
+        .font(.system(size: 22, weight: .semibold)).padding(.top, 26)
+      Text(model.subtitle)
+        .font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 5)
+      Spacer(minLength: 0)
+    }
+    .frame(maxHeight: .infinity)
+  }
+}
+```
+
+`App/Sources/Player/WaveformScrubber.swift`:
+
+```swift
+import SwiftUI
+
+struct WaveformScrubber: View {
+  @Environment(AppModel.self) private var model
+
+  private let bars = 96
+
+  var body: some View {
+    VStack(spacing: 4) {
+      GeometryReader { geometry in
+        HStack(alignment: .center, spacing: 2) {
+          ForEach(0..<bars, id: \.self) { index in
+            let played = Double(index) / Double(bars) <= progress
+            Capsule()
+              .fill(.white.opacity(played ? 0.92 : 0.20))
+              .frame(width: max(1, geometry.size.width / CGFloat(bars) - 2), height: height(index))
+          }
+        }
+        .frame(height: 46)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+          let ratio = min(max(value.location.x / geometry.size.width, 0), 1)
+          Task { try? await model.controller.seek(to: Int(Double(model.durationMs) * ratio)) }
+        })
+      }
+      .frame(height: 46)
+      .frame(maxWidth: 560)
+
+      HStack {
+        Text(time(model.positionMs))
+        Spacer()
+        Text("-" + time(max(0, model.durationMs - model.positionMs)))
+      }
+      .font(.system(size: 11).monospacedDigit())
+      .foregroundStyle(.tertiary)
+      .frame(maxWidth: 560)
+    }
+    .padding(.horizontal, 24)
+  }
+
+  private var progress: Double {
+    model.durationMs > 0 ? Double(model.positionMs) / Double(model.durationMs) : 0
+  }
+
+  private func height(_ index: Int) -> CGFloat {
+    let t = Double(index) / Double(bars)
+    return CGFloat(8 + abs(sin(t * 11)) * 22 + (index % 5 == 0 ? 10 : 0))
+  }
+
+  private func time(_ ms: Int) -> String {
+    String(format: "%d:%02d", ms / 60_000, (ms / 1000) % 60)
+  }
+}
+```
+
+- [ ] **Step 9: Letra, transporte y dock**
+
+`App/Sources/Player/LyricsView.swift`:
 
 ```swift
 import SwiftUI
 import Core
 
-/// Dos barras: altura = bit depth, color = sample rate. Lee la calidad
-/// de un álbum entero sin leer un solo número.
-struct QualitySpine: View {
-  let tier: QualityTier?
+struct LyricsView: View {
+  @Environment(AppModel.self) private var model
 
   var body: some View {
-    HStack(alignment: .bottom, spacing: 2) {
-      Capsule()
-        .fill(.secondary.opacity(tier == nil ? 0.2 : 0.45))
-        .frame(width: 4, height: bitHeight)
-      Capsule()
-        .fill(rateColor)
-        .frame(width: 4, height: rateHeight)
+    Group {
+      if model.lyrics.isEmpty {
+        Text("Sin letra. Coloca un archivo .lrc junto al audio.")
+          .font(.system(size: 13)).foregroundStyle(.secondary)
+      } else {
+        let current = LyricsParser.index(atMs: model.positionMs, in: model.lyrics) ?? 0
+        VStack(alignment: .leading, spacing: 18) {
+          ForEach(Array(model.lyrics.enumerated()), id: \.offset) { index, line in
+            Text(line.text)
+              .font(.system(size: 27, weight: .semibold))
+              .foregroundStyle(index == current ? .primary
+                               : (abs(index - current) == 1 ? .secondary : .quaternary))
+          }
+        }
+      }
     }
-    .frame(maxHeight: .infinity, alignment: .bottom)
-    .help(tier?.label ?? "sin fuente")
-  }
-
-  private var bitHeight: CGFloat {
-    switch tier?.bitDepth ?? 0 {
-    case 24...: 15
-    case 16: 9
-    default: 5
-    }
-  }
-
-  private var rateHeight: CGFloat {
-    switch tier?.sampleRateHz ?? 0 {
-    case 88_000...: 15
-    case 44_100...: 9
-    default: 5
-    }
-  }
-
-  private var rateColor: Color {
-    guard let tier else { return .secondary.opacity(0.2) }
-    return tier.sampleRateHz >= 88_000 ? .green : .secondary.opacity(0.45)
+    .frame(maxWidth: 560, alignment: .leading)
+    .frame(maxHeight: .infinity)
   }
 }
 ```
 
-`App/Sources/Album/TrackRow.swift`:
+`App/Sources/Player/TransportControls.swift`:
 
 ```swift
 import SwiftUI
 
-struct TrackRow: View {
-  @Environment(AppModel.self) private var model
-  let index: Int
-  let item: QueueItem
-
-  private var candidate: Candidate? { model.candidate(item) }
-
-  var body: some View {
-    HStack(spacing: 16) {
-      QualitySpine(tier: candidate?.source.tier)
-        .frame(width: 12, height: 18)
-      Text("\(index + 1)").frame(width: 22, alignment: .leading)
-        .foregroundStyle(.secondary).font(.system(size: 11.5))
-      HStack(spacing: 9) {
-        Text(item.identity.title).lineLimit(1)
-        Text(item.identity.artistCredit).font(.system(size: 10.5))
-          .foregroundStyle(.secondary).lineLimit(1)
-        Spacer(minLength: 0)
-      }
-      Button { model.openInspector(index) } label: {
-        Text(model.label(item))
-          .font(.system(size: 10)).tracking(0.4)
-          .padding(.horizontal, 9).padding(.vertical, 3)
-          .overlay(Capsule().strokeBorder(chipColor))
-          .foregroundStyle(chipColor)
-      }
-      .buttonStyle(.plain)
-      .frame(width: 118, alignment: .trailing)
-      Text(durationLabel).frame(width: 56, alignment: .trailing)
-        .foregroundStyle(.secondary).font(.system(size: 11.5))
-    }
-    .padding(.vertical, 7)
-    .padding(.horizontal, 8)
-    .contentShape(Rectangle())
-    .onTapGesture { Task { await model.play(index) } }
-  }
-
-  private var durationLabel: String {
-    let total = item.identity.durationMs / 1000
-    return String(format: "%d:%02d", total / 60, total % 60)
-  }
-
-  private var chipColor: Color {
-    guard let tier = candidate?.source.tier else { return .secondary }
-    if !tier.isLossless { return .orange }
-    return tier.bitDepth >= 24 ? .primary : .green
-  }
-}
-```
-
-- [ ] **Step 4: Inspector**
-
-`App/Sources/Inspector/SourceInspector.swift`:
-
-```swift
-import SwiftUI
-
-struct SourceInspector: View {
+struct TransportControls: View {
   @Environment(AppModel.self) private var model
 
-  private var item: QueueItem? {
-    guard let index = model.inspected, model.items.indices.contains(index) else { return nil }
-    return model.items[index]
-  }
-
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text("FUENTES").font(.system(size: 9)).tracking(1.4).foregroundStyle(.secondary)
-        Text(item?.identity.title ?? "—").font(.system(size: 14, weight: .semibold))
+    HStack(spacing: 44) {
+      Button { Task { await model.previous() } } label: {
+        Image(systemName: "backward.fill").font(.system(size: 24))
       }
-      .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 14)
-      Divider()
-
-      ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          Text("ORDENADAS POR QUALITY LADDER")
-            .font(.system(size: 9)).tracking(1.3).foregroundStyle(.secondary)
-          if let item {
-            HStack(spacing: 6) {
-              Text("FUENTE").frame(maxWidth: .infinity, alignment: .leading)
-              Text("TIER").frame(width: 62, alignment: .trailing)
-              Text("SEEK").frame(width: 26)
-              Text("EQ").frame(width: 26)
-              Text("GAPL").frame(width: 26)
-              Text("BP").frame(width: 22)
-            }
-            .font(.system(size: 8.5)).tracking(1.1).foregroundStyle(.secondary)
-
-            ForEach(model.inspectorSources(for: item)) { source in
-              matrixRow(source)
-            }
-          }
-          Divider().padding(.vertical, 6)
-          Text("TRANSPORT CAPABILITIES")
-            .font(.system(size: 9)).tracking(1.3).foregroundStyle(.secondary)
-          ForEach(activeCapabilities) { capability in
-            HStack {
-              Text(capability.name).font(.system(size: 11.5))
-              Spacer()
-              Text(capability.enabled ? "✓" : "✕")
-                .foregroundStyle(capability.enabled ? .green : .orange)
-            }
-          }
-        }
-        .padding(22)
+      Button { Task { await model.togglePlay() } } label: {
+        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+          .font(.system(size: 32))
+          .contentTransition(.symbolEffect(.replace))
       }
-
-      Divider()
-      Button("Fijar esta fuente para la pista") { model.pin() }
-        .buttonStyle(.bordered)
-        .frame(maxWidth: .infinity)
-        .padding(16)
-    }
-    .background(.background.secondary)
-  }
-
-  private var activeCapabilities: [AppModel.Capability] {
-    let playing = model.inspected == model.controller.cursorIndex && model.controller.current != nil
-    let caps = playing ? model.controller.activeCapabilities
-                       : (model.selectedSource.map { _ in AppModel.capabilities(for: candidateCaps) })
-                           ?? []
-    return model.selectedSource.map { _ in AppModel.capabilities(for: candidateCaps) }
-      ?? AppModel.capabilities(for: caps)
-  }
-
-  private var candidateCaps: TransportCapabilities {
-    guard let index = model.inspected, model.items.indices.contains(index),
-          let candidate = model.candidate(model.items[index]) else { return [] }
-    return candidate.capabilities
-  }
-
-  private static let matrixKeys = ["seek", "EQ / crossfade", "gapless"]
-
-  private func matrixRow(_ source: AppModel.InspectorSource) -> some View {
-    let selected = source.providerId == model.selectedProviderId
-    return Button { model.selectedProviderId = source.providerId } label: {
-      HStack(spacing: 6) {
-        Text(source.providerName)
-          .font(.system(size: 11.5)).lineLimit(1)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        Text(source.tierLabel)
-          .font(.system(size: 10.5, design: .monospaced))
-          .foregroundStyle(.secondary)
-          .frame(width: 62, alignment: .trailing)
-        ForEach(Self.matrixKeys, id: \.self) { key in
-          let on = source.capabilities.first { $0.name == key }?.enabled == true
-          Text(on ? "✓" : "—")
-            .font(.system(size: 10))
-            .foregroundStyle(on ? .green : .secondary)
-            .frame(width: 26)
-        }
-        Text(source.isBitPerfect ? "✓" : "—")
-          .font(.system(size: 10))
-          .foregroundStyle(source.isBitPerfect ? .green : .secondary)
-          .frame(width: 22)
+      Button { Task { await model.next() } } label: {
+        Image(systemName: "forward.fill").font(.system(size: 24))
       }
-      .padding(.vertical, 7)
-      .padding(.horizontal, 6)
-      .contentShape(Rectangle())
-      .background(
-        RoundedRectangle(cornerRadius: 8)
-          .fill(selected ? Color.accentColor.opacity(0.12) : .clear)
-          .overlay(RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(selected ? Color.accentColor.opacity(0.5) : .clear))
-      )
     }
     .buttonStyle(.plain)
+    .padding(.top, 8)
   }
 }
 ```
 
-- [ ] **Step 5: Biblioteca, cola y estado vacío**
-
-`App/Sources/Library/LibraryPage.swift`:
+`App/Sources/Player/TransportDock.swift`:
 
 ```swift
 import SwiftUI
-import Playback
 
-struct LibraryPage: View {
+struct TransportDock: View {
   @Environment(AppModel.self) private var model
 
-  private var groups: [(String, [QueueItem])] {
-    Dictionary(grouping: model.items) { $0.identity.artistCredit }
-      .map { ($0.key, $0.value) }
-      .sorted { $0.0.localizedCaseInsensitiveCompare($1.0) == .orderedAscending }
-  }
-
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        Text("Artistas").font(.system(size: 22, design: .serif))
-        if model.items.isEmpty {
-          EmptyState(text: "Sin archivos en ~/Music/blob-music")
-        } else {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 20)], spacing: 26) {
-            ForEach(groups, id: \.0) { artist, items in
-              VStack(alignment: .leading, spacing: 6) {
-                RoundedRectangle(cornerRadius: 3).strokeBorder(.quaternary)
-                  .frame(height: 158)
-                Text(artist).font(.system(size: 12.5)).lineLimit(1)
-                Text("\(items.count) pistas").font(.system(size: 11))
-                  .foregroundStyle(.secondary)
-              }
-            }
-          }
+    HStack(spacing: 12) {
+      Button { } label: { Image(systemName: "speaker.fill").font(.system(size: 13)) }
+        .buttonStyle(.plain)
+        .frame(width: 44, height: 46)
+        .background(.white, in: RoundedRectangle(cornerRadius: 13))
+        .foregroundStyle(.black)
+
+      Button { model.sheetOpen = true } label: {
+        HStack(spacing: 8) {
+          Circle().fill(model.controller.isBitPerfect ? .green : .orange).frame(width: 6, height: 6)
+          Text(model.qualityPillLabel)
         }
       }
-      .padding(32)
+      .buttonStyle(.plain)
+      .dockPill()
+
+      Text(model.controller.isBitPerfect ? "bit-perfect" : "procesado")
+        .dockPill()
+
+      Spacer()
+
+      if !model.nextTitle.isEmpty {
+        HStack(spacing: 10) {
+          RoundedRectangle(cornerRadius: 5).fill(model.nextTint).frame(width: 28, height: 28)
+          VStack(alignment: .leading, spacing: 1) {
+            Text("SIGUIENTE").font(.system(size: 8.5)).tracking(1.4).foregroundStyle(.tertiary)
+            Text(model.nextTitle).font(.system(size: 11.5)).lineLimit(1)
+          }
+        }
+        .dockPill()
+      }
     }
+    .padding(10)
+    .frame(maxWidth: 760)
+    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.14)))
+    .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+    .padding(.bottom, 22).padding(.horizontal, 24)
+  }
+}
+
+private extension View {
+  func dockPill() -> some View {
+    padding(.horizontal, 14).frame(height: 46)
+      .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 13))
+      .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(0.08)))
   }
 }
 ```
 
-`App/Sources/Queue/QueueView.swift`:
+- [ ] **Step 10: Hoja de fuentes**
+
+`App/Sources/Player/SourceSheet.swift`:
 
 ```swift
 import SwiftUI
 
-struct QueueView: View {
+struct SourceSheet: View {
   @Environment(AppModel.self) private var model
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        Text("Cola").font(.system(size: 22, design: .serif))
-        ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-          HStack {
-            Text("\(index + 1)").foregroundStyle(.secondary)
-              .frame(width: 24, alignment: .leading)
-            Text(item.identity.title)
-            if index == model.controller.cursorIndex {
-              Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
-            }
+    VStack(alignment: .leading, spacing: 12) {
+      Capsule().fill(.secondary.opacity(0.4)).frame(width: 38, height: 4)
+        .frame(maxWidth: .infinity)
+      HStack(alignment: .firstTextBaseline) {
+        Text("Fuentes · \(model.inspectedTitle)")
+          .font(.system(size: 14, weight: .semibold))
+        Spacer()
+        Text("LADDER").font(.system(size: 9)).tracking(1.6).foregroundStyle(.tertiary)
+      }
+      ForEach(model.sheetSources) { source in
+        Button { model.selectedProviderId = source.providerId } label: {
+          HStack(spacing: 12) {
+            Text(source.badge)
+              .font(.system(size: 9))
+              .frame(width: 22, height: 22)
+              .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+            Text(source.providerName).font(.system(size: 12.5))
             Spacer()
-            Text(model.label(item)).font(.system(size: 10))
-              .foregroundStyle(.secondary)
+            Text(source.tierLabel).font(.system(size: 11.5).monospacedDigit())
+            Text(source.methodLabel).font(.system(size: 10)).foregroundStyle(.tertiary)
+              .frame(width: 150, alignment: .trailing)
+            Image(systemName: source.providerId == model.selectedProviderId ? "checkmark" : "minus")
+              .font(.system(size: 11))
+              .foregroundStyle(source.providerId == model.selectedProviderId ? .green : .tertiary)
           }
-          .padding(.vertical, 5)
-          Divider()
+          .padding(12)
+          .background(
+            RoundedRectangle(cornerRadius: 13)
+              .fill(source.providerId == model.selectedProviderId
+                    ? Color.green.opacity(0.10) : Color.white.opacity(0.05))
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 13)
+              .strokeBorder(source.providerId == model.selectedProviderId
+                            ? Color.green.opacity(0.4) : Color.white.opacity(0.08))
+          )
         }
+        .buttonStyle(.plain)
       }
-      .padding(32)
-      .font(.system(size: 12.5))
+      HStack(spacing: 10) {
+        Button("Fijar \(model.selectedProviderName) para esta pista") { model.pin() }
+          .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+        Button("Ver capacidades") { }
+          .buttonStyle(.bordered)
+      }
+      .padding(.top, 4)
     }
+    .padding(18)
+    .frame(maxWidth: 720)
   }
 }
 ```
 
-`App/Sources/Shell/EmptyState.swift`:
-
-```swift
-import SwiftUI
-
-struct EmptyState: View {
-  let text: String
-
-  var body: some View {
-    VStack(spacing: 8) {
-      Image(systemName: "waveform").font(.system(size: 28)).foregroundStyle(.secondary)
-      Text(text).font(.system(size: 12.5)).foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, minHeight: 200)
-  }
-}
-```
-
-- [ ] **Step 6: Build y smoke**
+- [ ] **Step 11: Compilar y smoke**
 
 ```bash
 cd App && xcodegen generate
-xcodebuild -scheme BlobMusic -destination 'platform=macOS' build 2>&1 | grep -E "error:|BUILD" | head -20
+xcodebuild -scheme BlobMusic -destination 'platform=macOS' build 2>&1 | grep -E "error:|BUILD" | head
 open "$(xcodebuild -scheme BlobMusic -destination 'platform=macOS' -showBuildSettings 2>/dev/null | awk '/ BUILT_PRODUCTS_DIR/{print $3; exit}')/BlobMusic.app"
 ```
 
-Expected, verificable a ojo contra la maqueta:
-1. Con dos FLAC en `~/Music/blob-music`, el tracklist los lista con su `label` real (`FLAC 24/96`).
-2. Clic en una fila reproduce; `Space` pausa; `⌘→` avanza.
-3. Clic en el chip abre el inspector; a ≥1180 pt empuja, por debajo se superpone y `Esc` cierra.
-4. Cambiar `DSP` en la top bar recarga la pista y las capacidades del inspector cambian (aparece `volumen de app` y `EQ / crossfade`).
-5. `Fijar` guarda el `Override` y el chip de esa fila pasa a ese provider.
-6. Con la carpeta vacía, aparece el estado vacío y la app no crashea.
+Expected, contra `ui-v3.html`:
+1. La ventana abre en el reproductor con el fondo del artwork difuminado.
+2. `Portada / Letra / Cola` cambia de modo sin recargar la reproducción.
+3. El waveform hace seek al pincharlo.
+4. El chip de calidad abre la hoja con las fuentes y el tier medido.
+5. `Space` pausa; `⌘→` avanza; la barra del minuto avanza sola.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 12: Commit**
 
 ```bash
-git add App && git commit -m "feat(app): editorial UI wired to controller, resolver and scanner"
+git add App Packages && git commit -m "feat(app): immersive player with glass chrome, waveform and source sheet"
 ```
-
----
 
 ## Chunk 6: Gate M2
 
