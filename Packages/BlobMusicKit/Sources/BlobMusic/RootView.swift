@@ -31,7 +31,7 @@ struct RootView: View {
 
   var body: some View {
     ZStack {
-      ArtworkBackdrop(tint: model.currentTint)
+      ArtworkBackdrop(tint: model.currentTint, base: model.backdropBase)
       HStack(spacing: 0) {
         Rail()
         Group {

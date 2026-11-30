@@ -1,11 +1,13 @@
 import SwiftUI
 
 struct ArtworkBackdrop: View {
+  /// Fondo apagado derivado de la portada; `tint` es su acento.
   let tint: Color
+  var base: Color = Color(red: 0.05, green: 0.12, blue: 0.12)
 
   var body: some View {
     ZStack {
-      LinearGradient(colors: [tint.opacity(0.55), tint.opacity(0.18), .black],
+      LinearGradient(colors: [base.opacity(0.95), tint.opacity(0.22), .black],
                      startPoint: .top, endPoint: .bottom)
         .blur(radius: 90)
         .scaleEffect(1.3)
@@ -16,5 +18,6 @@ struct ArtworkBackdrop: View {
     }
     .background(Color(red: 0.02, green: 0.03, blue: 0.04))
     .ignoresSafeArea()
+    .animation(.easeInOut(duration: 0.8), value: base)
   }
 }

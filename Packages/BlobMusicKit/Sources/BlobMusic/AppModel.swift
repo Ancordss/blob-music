@@ -133,6 +133,9 @@ final class AppModel: ObservableObject {
   @Published var qualityPillLabel = "—"
   @Published var sourceLabel = "sin fuente"
   @Published var currentTint: Color = .teal
+  /// Color de fondo derivado de la portada (se anima al cambiar de pista).
+  @Published var backdropBase: Color = Color(red: 0.05, green: 0.12, blue: 0.12)
+  private var paletteToken = 0
   @Published var errorMessage: String?
   @Published var recentlyPlayed: [PlayedTrack] = []
   @Published private(set) var queue: [PluginItems.Item] = []
@@ -379,6 +382,27 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Colores de la portada: fondo apagado y acento vivo, animados al cambiar.
+  private func applyPaletteFromCover() {
+    guard let raw = selected?.poster, let url = URL(string: raw) else { return }
+    if let cached = CoverPalette.cached(raw) {
+      backdropBase = cached.0
+      currentTint = cached.1
+      return
+    }
+    paletteToken += 1
+    let token = paletteToken
+    Task {
+      guard let colors = await CoverPalette.resolve(url: url) else { return }
+      CoverPalette.store(raw, colors)
+      guard token == paletteToken else { return }
+      withAnimation(.easeInOut(duration: 0.8)) {
+        backdropBase = colors.0
+        currentTint = colors.1
+      }
+    }
+  }
+
   /// Pide al plugin el detalle de la pista cuando el catálogo no trajo portada.
   private func enrichArt(_ item: PluginItems.Item, pluginId: String?) async {
     guard let pluginId, let plugin = registry.all.first(where: { $0.id == pluginId }) else { return }
@@ -387,6 +411,7 @@ final class AppModel: ObservableObject {
           enriched.poster != nil else { return }
     if selected?.id == item.id, selected?.poster == nil {
       selected = enriched
+      applyPaletteFromCover()
     }
   }
 
@@ -499,6 +524,7 @@ final class AppModel: ObservableObject {
     qualityPillLabel = candidate.label
     sourceLabel = candidate.pluginId
     currentTint = Self.tint(for: nowTitle)
+    applyPaletteFromCover()
     if let item = selected {
       recordPlayed(item, pluginId: candidate.pluginId)
     }
