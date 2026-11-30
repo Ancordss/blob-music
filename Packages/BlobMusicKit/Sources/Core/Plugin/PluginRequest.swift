@@ -20,10 +20,8 @@ public enum PluginRequest {
   /// `/catalog/{type}/{id}/{extra}.json` — forma canónica de Stremio para
   /// catálogos con extras. Solo se codifica el valor; `=` y `&` viajan legibles.
   public static func catalogSearch(_ base: URL, type: String, id: String, query: String) -> URL {
-    var allowed = CharacterSet.urlPathAllowed
-    allowed.remove(charactersIn: ":/?#[]@!$&'()*+,;=")
-    let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
-    return path(base, ["catalog", type, id, "search=\(encoded).json"])
+    // `path` ya codifica cada segmento: pre-codificar aquí produce `%2520`.
+    path(base, ["catalog", type, id, "search=\(query).json"])
   }
 
   public static func meta(_ base: URL, type: String, id: String) -> URL {
@@ -39,10 +37,10 @@ public enum PluginRequest {
     let basePath = components.percentEncodedPath
       .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
 
-    // `urlPathAllowed` incluye ":", pero un id con ":" dentro de un segmento
-    // es ambiguo para servidores que parsean la ruta a mano: se codifica.
+    // `urlPathAllowed` deja pasar ":" y "/"; dentro de un segmento ambos son
+    // ambiguos, así que se codifican (un id o una búsqueda con "AC/DC").
     var allowed = CharacterSet.urlPathAllowed
-    allowed.remove(charactersIn: ":")
+    allowed.remove(charactersIn: ":/")
 
     let encoded = segments.map { segment in
       segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
