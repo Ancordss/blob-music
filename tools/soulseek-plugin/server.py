@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -82,6 +83,10 @@ FIELDS = [
      "SLKSD_API_KEY"),
     ("slskd_downloads", "Carpeta de descargas", False,
      "/ruta/a/slskd/downloads", "SLKSD_DOWNLOADS"),
+    ("cache_days", "Borrar caché tras N días (0 = nunca)", False, "7",
+     "SLKSD_CACHE_DAYS"),
+    ("cache_max_gb", "Tope de caché en GB (0 = sin tope)", False, "5",
+     "SLKSD_CACHE_MAX_GB"),
 ]
 
 
@@ -311,6 +316,74 @@ def local_track(folder, title):
     return None
 
 
+def cleanup():
+    """Borra caché vieja o de más. Nunca toca un archivo en transferencia."""
+    folder = settings()[2]
+    if not folder:
+        return
+    days = float(setting("cache_days", "SLKSD_CACHE_DAYS") or 7)
+    max_gb = float(setting("cache_max_gb", "SLKSD_CACHE_MAX_GB") or 5)
+
+    base, key, _ = settings()
+    active = set()
+    if base and key:
+        status, data = slskd(base, key, "GET", "transfers/downloads")
+        for user in data or []:
+            for directory in user.get("directories") or []:
+                for file in directory.get("files") or []:
+                    state = file.get("state") or ""
+                    if any(word in state for word in ("Succeeded", "Errored", "Cancelled")):
+                        continue
+                    active.add(os.path.basename((file.get("filename") or "").replace("\\", "/")))
+
+    now = time.time()
+    removed = 0
+    for path in local_files(folder):
+        name = os.path.basename(path)
+        if name in active:
+            continue
+        try:
+            if days > 0 and now - os.path.getmtime(path) > days * 86400:
+                os.remove(path)
+                removed += 1
+        except OSError:
+            continue
+
+    remaining = [p for p in local_files(folder) if os.path.exists(p)]
+    total = 0
+    for path in remaining:
+        try:
+            total += os.path.getsize(path)
+        except OSError:
+            pass
+    if max_gb > 0 and total > max_gb * 1e9:
+        for path in sorted(remaining, key=lambda p: os.path.getmtime(p)):
+            if total <= max_gb * 1e9:
+                break
+            if os.path.basename(path) in active:
+                continue
+            try:
+                size = os.path.getsize(path)
+                os.remove(path)
+                total -= size
+                removed += 1
+            except OSError:
+                continue
+
+    _index.pop(folder, None)
+    if removed:
+        sys.stderr.write("[soulseek] caché: borrados %d archivos\n" % removed)
+
+
+def janitor_loop():
+    while True:
+        time.sleep(600)
+        try:
+            cleanup()
+        except Exception as error:
+            sys.stderr.write("[soulseek] caché: %s\n" % error)
+
+
 def local_entry(path, prefix):
     token = register_local(path)
     name = os.path.basename(path)
@@ -340,45 +413,71 @@ def register_local(path):
     return token
 
 
-def progress(base, key, folder, pending, track_id):
+LIVE = {}   # token -> {username, filename, size}
+
+
+def register_live(username, filename, size):
+    token = hashlib.sha1(("live|" + username + "|" + filename).encode()).hexdigest()[:20]
+    LIVE[token] = {"username": username, "filename": filename, "size": size}
+    if len(LIVE) > 256:
+        LIVE.clear()
+        LIVE[token] = {"username": username, "filename": filename, "size": size}
+    return token
+
+
+def live_file(folder, username, filename):
+    """Archivo parcial en camino o ya completo, por nombre."""
+    base = os.path.basename(filename.replace("\\", "/"))
+    root = os.path.join(os.path.dirname(os.path.abspath(folder)), "incomplete", username)
+    if os.path.isdir(root):
+        for dirpath, _, files in os.walk(root):
+            if base in files:
+                return os.path.join(dirpath, base)
+    return local_path_for(folder, filename)
+
+
+def transfer_state(base, key, username, filename):
     status, data = slskd(
         base, key, "GET",
-        "transfers/downloads/" + urllib.parse.quote(pending["username"], safe=""))
-    files = []
+        "transfers/downloads/" + urllib.parse.quote(username, safe=""))
     for directory in (data or {}).get("directories") or []:
-        files.extend(directory.get("files") or [])
-    target = next((f for f in files if f.get("filename") == pending["filename"]), None)
-    if not target:
-        return []
+        for file in directory.get("files") or []:
+            if file.get("filename") == filename:
+                return file
+    return None
 
-    state = target.get("state") or ""
-    transferred = target.get("bytesTransferred") or 0
-    total = target.get("size") or pending.get("size") or 1
 
-    if "Succeeded" in state:
-        path = local_path_for(folder, pending["filename"])
-        if not path:
-            return [{"name": "Soulseek",
-                     "title": "descargado, pero slskd_downloads no apunta a la carpeta"}]
-        entry = local_entry(path, "descargado de Soulseek · ")
-        if pending.get("bitDepth"):
-            entry.setdefault("quality", {})["bitDepth"] = pending["bitDepth"]
-        return [entry]
+def live_entry(pick, state=None):
+    """Fila reproducible mientras el archivo sigue bajando."""
+    name = os.path.basename(pick["filename"].replace("\\", "/"))
+    token = register_live(pick["username"], pick["filename"], pick.get("size") or 0)
+    entry = {
+        "url": "http://127.0.0.1:%d/media/%s.%s"
+               % (PORT, token, extension(name) or "bin"),
+        "name": "Soulseek",
+        "title": "en vivo · " + name,
+        "behaviorHints": {"filename": name},
+    }
+    quality = quality_from_text(pick["filename"]) or {}
+    if pick.get("bitDepth"):
+        quality["bitDepth"] = pick["bitDepth"]
+    if pick.get("size"):
+        quality["sizeBytes"] = pick["size"]
+    if quality:
+        entry["quality"] = {k: v for k, v in quality.items() if v}
 
-    if "Errored" in state or "Cancelled" in state:
-        _downloads.pop(track_id, None)
-        return [{"name": "Soulseek", "title": "falló la descarga · vuelve a intentar"}]
-
-    percent = target.get("percentComplete")
-    if percent is None:
-        percent = 100 * transferred / max(total, 1)
-    name = os.path.basename(pending["filename"].replace("\\", "/"))
-    place = target.get("placeInQueue")
-    if "Queued" in state and place:
-        return [{"name": "Soulseek",
-                 "title": "en cola #%s · %s" % (place, name)}]
-    return [{"name": "Soulseek",
-             "title": "descargando %d%% · %s" % (int(percent), name)}]
+    if state:
+        percent = state.get("percentComplete") or 0
+        transferred = state.get("bytesTransferred") or 0
+        place = state.get("placeInQueue")
+        if transferred <= 0:
+            # Sin bytes todavía no hay nada que reproducir: se avisa y punto.
+            entry.pop("url", None)
+            entry["title"] = ("en cola #%s · %s" % (place, name)
+                              if place else "esperando al peer · " + name)
+        else:
+            entry["title"] = "en vivo %d%% · %s" % (int(percent), name)
+    return entry
 
 
 def streams_for(raw_id):
@@ -397,7 +496,19 @@ def streams_for(raw_id):
 
     pending = _downloads.get(raw_id)
     if pending:
-        return progress(base, key, folder, pending, raw_id)
+        state = transfer_state(base, key, pending["username"], pending["filename"])
+        if state and "Succeeded" in (state.get("state") or ""):
+            path = local_path_for(folder, pending["filename"])
+            if path:
+                entry = local_entry(path, "descargado de Soulseek · ")
+                if pending.get("bitDepth"):
+                    entry.setdefault("quality", {})["bitDepth"] = pending["bitDepth"]
+                return [entry]
+        if state and ("Errored" in (state.get("state") or "")
+                      or "Cancelled" in (state.get("state") or "")):
+            _downloads.pop(raw_id, None)
+            return []
+        return [live_entry(pending, state)]
 
     picks = candidates(base, key, artist, title, time.monotonic() + 6)
     if not picks:
@@ -417,9 +528,7 @@ def streams_for(raw_id):
         pick = existing
 
     _downloads[raw_id] = pick
-    return [{"name": "Soulseek",
-             "title": "descargando · "
-                      + os.path.basename(pick["filename"].replace("\\", "/"))}]
+    return [live_entry(pick, transfer_state(base, key, pick["username"], pick["filename"]))]
 
 
 def existing_transfer(base, key, filename):
@@ -446,6 +555,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _media(self, token):
+        live = LIVE.get(token)
+        if live:
+            return self._live_media(live)
         path = MEDIA.get(token)
         if not path:
             return self._json({"error": "token desconocido"}, 404)
@@ -489,10 +601,101 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
 
+    def _live_media(self, meta):
+        """Sirve el archivo mientras se descarga: espera bytes y los entrega."""
+        folder = settings()[2]
+        if not folder:
+            return self._json({"error": "falta la carpeta de descargas"}, 400)
+        wait_until = time.monotonic() + 15
+        path = None
+        while True:
+            path = live_file(folder, meta["username"], meta["filename"])
+            if path or time.monotonic() > wait_until:
+                break
+            time.sleep(0.5)
+        total = meta.get("size") or 0
+        if not path:
+            self.send_response(503)
+            self.send_header("Retry-After", "10")
+            self.end_headers()
+            return
+
+        start, end, ranged = 0, total - 1, False
+        match = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        if match:
+            ranged = True
+            start = int(match.group(1) or 0)
+            if match.group(2):
+                end = int(match.group(2))
+            end = min(end, start + 1024 * 1024 - 1, max(total - 1, 0))
+            if total and start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % total)
+                self.end_headers()
+                return
+
+        wait_until = time.monotonic() + 60
+        while True:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            if size > end or (total and size >= total) or time.monotonic() > wait_until:
+                break
+            time.sleep(0.2)
+
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        if size == 0:
+            self.send_response(503)
+            self.send_header("Retry-After", "5")
+            self.end_headers()
+            return
+
+        end = min(end, size - 1)
+        length = end - start + 1
+        self.send_response(206 if ranged else 200)
+        self.send_header("Content-Type",
+                         CONTENT_TYPES.get(extension(path), "application/octet-stream"))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length if ranged else total))
+        if ranged:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, total))
+        self.end_headers()
+
+        with open(path, "rb") as handle:
+            handle.seek(start)
+            limit = length if ranged else total
+            sent = 0
+            while sent < limit:
+                chunk = handle.read(min(65536, limit - sent))
+                if chunk:
+                    self.wfile.write(chunk)
+                    sent += len(chunk)
+                    continue
+                try:
+                    if total and os.path.getsize(path) >= total:
+                        break
+                except OSError:
+                    break
+                time.sleep(0.2)
+
     def do_HEAD(self):
         parts = [unquote(p) for p in urlparse(self.path).path.split("/") if p]
         if len(parts) >= 2 and parts[0] == "media":
-            path = MEDIA.get(parts[1].split(".")[0])
+            token = parts[1].split(".")[0]
+            live = LIVE.get(token)
+            if live:
+                self.send_response(200)
+                self.send_header("Content-Type", CONTENT_TYPES.get(
+                    extension(live["filename"]), "application/octet-stream"))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(live.get("size") or 0))
+                self.end_headers()
+                return
+            path = MEDIA.get(token)
             if not path:
                 return self._json({"error": "token desconocido"}, 404)
             try:
@@ -563,4 +766,5 @@ if __name__ == "__main__":
     base, _, _ = settings()
     state = "configurado" if base else "sin slskd_url"
     print(f"plugin soulseek en http://127.0.0.1:{PORT}/manifest.json ({state})")
+    threading.Thread(target=janitor_loop, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
