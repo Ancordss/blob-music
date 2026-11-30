@@ -178,15 +178,26 @@ Un filtro sin coincidencias sale con código 0 y sin tests: si no aparece el con
 - [ ] **Step 6: Makefile**
 
 ```make
+PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 PKG := Packages/BlobMusicKit
-.PHONY: test build cli
+ARGS := $(filter-out test build cli app clean,$(MAKECMDGOALS))
+
+.PHONY: test build cli app
 test:
-	swift test --package-path $(PKG)
+	swift test --package-path $(PKG) -Xswiftc -plugin-path -Xswiftc $(PLUGINS)
 build:
 	swift build --package-path $(PKG)
 cli:
-	swift run --package-path $(PKG) blobmusic-cli
+	swift run --package-path $(PKG) blobmusic-cli $(ARGS)
+app:
+	swift run --package-path $(PKG) BlobMusic
+
+# metas posicionales: `make cli /ruta` en vez de `make cli -- /ruta`
+$(ARGS):
+	@:
 ```
+
+El `-plugin-path` es obligatorio en esta máquina (solo Command Line Tools): sin él, Swift Testing no encuentra su macro plugin.
 
 `.gitignore`:
 
@@ -578,6 +589,8 @@ Expected: error `cannot find 'TrackCandidate' in scope`
 `Sources/Core/ArtistKey.swift`:
 
 ```swift
+import Foundation
+
 public enum ArtistKey {
   public static func normalize(_ raw: String) -> String {
     // "&" se expande ANTES de normalizar: `EditionParser.normalize` convierte la
@@ -851,7 +864,7 @@ struct ResolverTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter "ResolverTests/"`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "^ResolverTests/"`
 Expected: error `cannot find 'Source' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -1032,7 +1045,7 @@ public enum Resolver {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter "ResolverTests/"`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "^ResolverTests/"`
 Expected: `✔ Test run with 10 tests passed`
 
 - [ ] **Step 5: Commit**
@@ -1732,8 +1745,10 @@ ffmpeg -f lavfi -i "sine=frequency=440:duration=3" -c:a flac /tmp/blobmusic-smok
 - [ ] **Step 3: Gate completo**
 
 Run: `swift test --package-path Packages/BlobMusicKit`
-Expected: 32 funciones de test en verde (43 casos):
-`Version` 1, `Quality` 4, `EditionParser` 3 (12 casos), `IdentityResolver` 6, `Resolver` 10, `Mapper` 4, `LocalScanner` 4.
+Expected: **28 funciones** de test en verde, 6 suites:
+`Version` 1, `Quality` 4, `EditionParser` 3 (10 casos), `IdentityResolver` 6, `Resolver` 10, `LocalScanner` 4.
+
+Sin Xcode no hay SwiftData: el target `Store`, el Task 6 y la suite `Mapper` no existen en esta fase. La suite `Providers` del andamiaje se borra en Task 7 junto con su placeholder, así que no aparece aquí.
 
 Si una suite no aparece, el target o el filtro están mal declarados: revisa el conteo por suite, no "ajustes" el test.
 
