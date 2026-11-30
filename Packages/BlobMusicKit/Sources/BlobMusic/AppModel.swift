@@ -59,22 +59,9 @@ final class AppModel: ObservableObject {
   @Published var positionMs = 0
   @Published var durationMs = 0
   @Published var isPlaying = false
-  @Published var dspEnabled = false {
-    didSet {
-      guard dspEnabled != oldValue else { return }
-      Task { [weak self] in
-        guard let self else { return }
-        do {
-          try await controller.setDSPEnabled(dspEnabled)
-          errorMessage = nil
-        } catch {
-          errorMessage = "\(error)"
-        }
-        loadLyrics()
-        await refreshDuration()
-      }
-    }
-  }
+  /// Refleja el backend que de verdad está cargado: si el HAL rechaza el
+  /// archivo, el controlador cae a `procesado` y el interruptor lo muestra.
+  @Published private(set) var dspEnabled = false
 
   @Published private(set) var items: [QueueItem] = []
   @Published private(set) var libraryPath: URL?
@@ -140,11 +127,12 @@ final class AppModel: ObservableObject {
   }
 
   var sheetSources: [SheetSource] {
+    let processed = controller.mode == .processed
     let index = inspected ?? controller.cursorIndex
     guard items.indices.contains(index) else { return [] }
+    let backend: ResolutionEnvironment.NativeBackend = processed ? .processed : .bitPerfect
     let env = ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
-                                    nativeBackend: dspEnabled ? .processed : .bitPerfect,
-                                    isOffline: false)
+                                    nativeBackend: backend, isOffline: false)
     return Resolver.resolve(identityId: items[index].identity.id, sources: items[index].sources,
                             ladder: .standard, overrides: overrideBox.value, env: env)
       .map { candidate in
@@ -154,7 +142,7 @@ final class AppModel: ObservableObject {
                       ? "Local" : candidate.source.providerId.capitalized,
                     badge: String(candidate.source.providerId.prefix(2)).capitalized,
                     tierLabel: candidate.source.tier.label,
-                    methodLabel: dspEnabled ? "AVAudioEngine · procesado" : "HAL · hog mode",
+                    methodLabel: processed ? "AVAudioEngine · procesado" : "HAL · hog mode",
                     isBitPerfect: candidate.isBitPerfect,
                     source: candidate.source)
       }
@@ -225,6 +213,19 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func setDSPEnabled(_ enabled: Bool) async {
+    guard enabled != dspEnabled else { return }
+    do {
+      try await controller.setDSPEnabled(enabled)
+      errorMessage = nil
+    } catch {
+      errorMessage = "\(error)"
+    }
+    dspEnabled = controller.mode == .processed
+    loadLyrics()
+    await refreshDuration()
+  }
+
   func next() async {
     _ = try? await controller.next()
     isPlaying = controller.current != nil
@@ -245,6 +246,10 @@ final class AppModel: ObservableObject {
   /// cambios de pista que dispara el controlador al terminar una canción.
   func tick() async {
     positionMs = await controller.positionMs()
+    if controller.current != nil {
+      let processed = controller.mode == .processed
+      if processed != dspEnabled { dspEnabled = processed }
+    }
     let itemId = currentItem?.id
     if itemId != observedItemId {
       observedItemId = itemId

@@ -19,7 +19,7 @@ struct BlobMusicApp: App {
 
   var body: some Scene {
     WindowGroup {
-      Text(model.nowTitle)
+      PlayerView()
         .frame(minWidth: 900, minHeight: 620)
         .environmentObject(model)
         .task { await model.bootstrap() }
