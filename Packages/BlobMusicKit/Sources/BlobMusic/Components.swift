@@ -120,14 +120,14 @@ struct GlobalSearchField: View {
         .font(.system(size: 9).weight(.medium))
         .foregroundStyle(.tertiary)
         .padding(.horizontal, 6).padding(.vertical, 2)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
     }
     .padding(.horizontal, 14)
     .frame(height: 46)
-    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
     .overlay {
       RoundedRectangle(cornerRadius: 13)
-        .strokeBorder(.white.opacity(focused.wrappedValue ? 0.28 : 0.09))
+        .strokeBorder(Color.primary.opacity(focused.wrappedValue ? 0.25 : 0.09))
     }
   }
 }
@@ -135,18 +135,25 @@ struct GlobalSearchField: View {
 /// Panel de cristal que hereda el degradado de la portada: el fondo de la app
 /// se intuye a través del material y el tinte continúa dentro de la hoja.
 struct GlassPanel: ViewModifier {
+  @Environment(\.colorScheme) private var scheme
   let base: Color
   let tint: Color
   var corner: CGFloat = 22
+
+  private var stops: [Color] {
+    if scheme == .dark {
+      return [base.opacity(0.55), tint.opacity(0.16), .black.opacity(0.38)]
+    }
+    return [.white.opacity(0.82), tint.opacity(0.10), .white.opacity(0.55)]
+  }
 
   func body(content: Content) -> some View {
     content
       .background {
         ZStack {
           RoundedRectangle(cornerRadius: corner).fill(.ultraThinMaterial)
-          LinearGradient(colors: [base.opacity(0.55), tint.opacity(0.16), .black.opacity(0.38)],
-                         startPoint: .topLeading, endPoint: .bottomTrailing)
-          RadialGradient(colors: [tint.opacity(0.20), .clear],
+          LinearGradient(colors: stops, startPoint: .topLeading, endPoint: .bottomTrailing)
+          RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.20 : 0.14), .clear],
                          center: UnitPoint(x: 0.85, y: 0.02),
                          startRadius: 10, endRadius: 560)
         }
@@ -154,9 +161,10 @@ struct GlassPanel: ViewModifier {
       }
       .clipShape(RoundedRectangle(cornerRadius: corner))
       .overlay {
-        RoundedRectangle(cornerRadius: corner).strokeBorder(.white.opacity(0.14))
+        RoundedRectangle(cornerRadius: corner)
+          .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.10 : 0.07))
       }
-      .shadow(color: .black.opacity(0.42), radius: 34, y: 14)
+      .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.12), radius: 34, y: 14)
       .animation(.easeInOut(duration: 0.5), value: base)
   }
 }

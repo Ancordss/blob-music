@@ -39,13 +39,24 @@ struct AddToPlaylistSheet: View {
           }
         }
 
-        HStack(spacing: 14) {
-          Button("Nueva playlist…") {
-            model.newPlaylistName = ""
+        HStack(spacing: 8) {
+          TextField("Nueva playlist", text: $model.newPlaylistName)
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 12))
+          Button("Crear y añadir") {
+            guard let item = model.selected else { return }
+            let plugin = model.sourceLabel.isEmpty
+              ? (model.selectedPluginId ?? "") : model.sourceLabel
+            model.createPlaylistAndAdd(item: item, pluginId: plugin)
             model.showAddToPlaylist = false
-            model.showNewPlaylist = true
           }
-          .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.secondary)
+          .buttonStyle(.plain)
+          .font(.system(size: 11.5, weight: .medium))
+          .disabled(model.newPlaylistName.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+
+        HStack(spacing: 14) {
+          Spacer()
           Spacer()
           Button("Cerrar") { model.showAddToPlaylist = false }
             .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.secondary)

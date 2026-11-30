@@ -58,13 +58,6 @@ struct DashboardView: View {
     .onChange(of: model.searchFocusTick) { _, _ in
       if model.consumeSearchFocus() { searchFocused = true }
     }
-    .alert("Nueva playlist", isPresented: $model.showNewPlaylist) {
-      TextField("Nombre", text: $model.newPlaylistName)
-      Button("Crear") { model.createPlaylist() }
-      Button("Cancelar", role: .cancel) { model.newPlaylistName = "" }
-    } message: {
-      Text("Después añade pistas desde el menú contextual de cada fila.")
-    }
   }
 
   private var playlistsSection: some View {

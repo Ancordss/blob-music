@@ -24,7 +24,7 @@ struct WaveformScrubber: View {
 
         ZStack(alignment: .leading) {
           Capsule()
-            .fill(.white.opacity(0.10))
+            .fill(Color.primary.opacity(0.12))
             .frame(height: height)
 
           Capsule()
@@ -35,7 +35,7 @@ struct WaveformScrubber: View {
 
           if state.hover || state.dragging {
             Circle()
-              .fill(.white)
+              .fill(Color.primary)
               .frame(width: knob, height: knob)
               .shadow(color: .black.opacity(0.35), radius: 5)
               .offset(x: min(max(width * ratio - knob / 2, 0), width - knob))

@@ -60,6 +60,13 @@ struct RootView: View {
         ArtistSheet()
       }
     }
+    .alert("Nueva playlist", isPresented: $model.showNewPlaylist) {
+      TextField("Nombre", text: $model.newPlaylistName)
+      Button("Crear") { model.createPlaylist() }
+      Button("Cancelar", role: .cancel) { model.newPlaylistName = "" }
+    } message: {
+      Text("Después añade pistas desde el menú contextual o con Añadir.")
+    }
   }
 }
 
@@ -67,25 +74,17 @@ private struct Rail: View {
   @EnvironmentObject private var model: AppModel
 
   var body: some View {
-    VStack(spacing: 6) {
+    VStack(spacing: 5) {
       ForEach(Destination.allCases) { destination in
         Button {
           model.nav = destination
         } label: {
           Image(systemName: destination.icon)
             .font(.system(size: 15))
-            .frame(width: 40, height: 40)
-            .background(model.nav == destination ? Color.white.opacity(0.15) : .clear,
-                        in: RoundedRectangle(cornerRadius: 11))
+            .frame(width: 38, height: 38)
+            .background(model.nav == destination ? Color.primary.opacity(0.11) : .clear,
+                        in: RoundedRectangle(cornerRadius: 10))
             .foregroundStyle(model.nav == destination ? .primary : .secondary)
-            .overlay(alignment: .leading) {
-              if model.nav == destination {
-                Capsule()
-                  .fill(.white.opacity(0.8))
-                  .frame(width: 2.5, height: 16)
-                  .offset(x: -9)
-              }
-            }
             .contentShape(RoundedRectangle(cornerRadius: 11))
         }
         .buttonStyle(.plain)
@@ -101,7 +100,7 @@ private struct Rail: View {
         .padding(.bottom, 12)
         .help("Ajustes (⌘,)")
     }
-    .padding(.top, 56)
+    .padding(.top, 34)
     .frame(width: Metrics.railWidth)
     .background(.ultraThinMaterial)
     .overlay(alignment: .trailing) { Divider() }

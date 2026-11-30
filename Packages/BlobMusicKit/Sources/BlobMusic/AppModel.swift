@@ -372,6 +372,17 @@ final class AppModel: ObservableObject {
     showNewPlaylist = false
   }
 
+  /// Crear y añadir en un paso desde la hoja "Añadir".
+  func createPlaylistAndAdd(item: PluginItems.Item, pluginId: String) {
+    let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { return }
+    var playlist = Playlist(name: name)
+    playlist.entries = [PlaylistEntry(item: item, pluginId: pluginId)]
+    playlists.append(playlist)
+    persistPlaylists()
+    newPlaylistName = ""
+  }
+
   func deletePlaylist(_ id: Playlist.ID) {
     playlists.removeAll { $0.id == id }
     if playlistDetail == id { playlistDetail = nil }

@@ -5,6 +5,7 @@ import SwiftUI
 /// con el fondo.
 struct TransportDock: View {
   @EnvironmentObject private var model: AppModel
+  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     HStack(spacing: 8) {
@@ -43,7 +44,8 @@ struct TransportDock: View {
     .padding(.bottom, 20)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(alignment: .bottom) {
-      LinearGradient(colors: [.clear, .black.opacity(0.30)],
+      LinearGradient(colors: [.clear, scheme == .dark ? .black.opacity(0.30)
+                                                       : .white.opacity(0.55)],
                      startPoint: .top, endPoint: .bottom)
         .frame(height: 120)
         .allowsHitTesting(false)
@@ -55,7 +57,7 @@ private extension View {
   func dockPill() -> some View {
     padding(.horizontal, 13)
       .frame(height: 34)
-      .background(.white.opacity(0.07), in: Capsule())
-      .overlay(Capsule().strokeBorder(.white.opacity(0.05)))
+      .background(Color.primary.opacity(0.06), in: Capsule())
+      .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07)))
   }
 }
