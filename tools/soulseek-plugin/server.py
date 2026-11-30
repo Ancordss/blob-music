@@ -265,9 +265,10 @@ def candidates(base, key, artist, title, deadline):
 def local_path_for(folder, filename):
     if not folder:
         return None
+    filename = filename.replace("\\", "/")
     if filename in _paths:
         return _paths[filename]
-    candidate = os.path.join(folder, filename.lstrip("/\\"))
+    candidate = os.path.join(folder, filename.lstrip("/"))
     if os.path.exists(candidate):
         _paths[filename] = candidate
         return candidate
@@ -278,6 +279,55 @@ def local_path_for(folder, filename):
             _paths[filename] = found
             return found
     return None
+
+
+_index = {}
+
+
+def local_files(folder):
+    """Archivos de audio ya descargados; se recorre la carpeta cada minuto."""
+    if not folder:
+        return []
+    cached = _index.get(folder)
+    if cached and time.time() - cached[0] < 60:
+        return cached[1]
+    found = []
+    for root, _, files in os.walk(folder):
+        for name in files:
+            if extension(name) in AUDIO_EXT:
+                found.append(os.path.join(root, name))
+    _index[folder] = (time.time(), found)
+    return found
+
+
+def local_track(folder, title):
+    """La pista ya está en disco: no hace falta buscar ni encolar nada."""
+    title_norm = normalize(title)
+    if not title_norm:
+        return None
+    for path in local_files(folder):
+        if title_norm in normalize(os.path.basename(path)):
+            return path
+    return None
+
+
+def local_entry(path, prefix):
+    token = register_local(path)
+    name = os.path.basename(path)
+    quality = quality_from_text(path) or {}
+    try:
+        quality["sizeBytes"] = os.path.getsize(path)
+    except OSError:
+        pass
+    entry = {
+        "url": "http://127.0.0.1:%d/media/%s.%s" % (PORT, token, extension(name) or "bin"),
+        "name": "Soulseek",
+        "title": prefix + name,
+        "behaviorHints": {"filename": name},
+    }
+    if quality:
+        entry["quality"] = {k: v for k, v in quality.items() if v}
+    return entry
 
 
 def register_local(path):
@@ -310,20 +360,7 @@ def progress(base, key, folder, pending, track_id):
         if not path:
             return [{"name": "Soulseek",
                      "title": "descargado, pero slskd_downloads no apunta a la carpeta"}]
-        token = register_local(path)
-        quality = quality_from_text(pending["filename"]) or {}
-        if pending.get("size"):
-            quality["sizeBytes"] = pending["size"]
-        entry = {
-            "url": "http://127.0.0.1:%d/media/%s.%s"
-                   % (PORT, token, extension(pending["filename"]) or "bin"),
-            "name": "Soulseek",
-            "title": "descargado de Soulseek · " + os.path.basename(pending["filename"]),
-            "behaviorHints": {"filename": pending["filename"]},
-        }
-        if quality:
-            entry["quality"] = {k: v for k, v in quality.items() if v}
-        return [entry]
+        return [local_entry(path, "descargado de Soulseek · ")]
 
     if "Errored" in state or "Cancelled" in state:
         _downloads.pop(track_id, None)
@@ -344,6 +381,10 @@ def streams_for(raw_id):
     artist, title = decode_track_id(raw_id)
     if not title:
         return []
+
+    path = local_track(folder, title)
+    if path:
+        return [local_entry(path, "ya descargado en Soulseek · ")]
 
     pending = _downloads.get(raw_id)
     if pending:
