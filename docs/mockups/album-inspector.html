@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blob-music — maqueta</title>
+<style>
+  :root{
+    --bg:#0b0b0d; --surface:#131316; --elev:#1a1a1f; --border:#25252c;
+    --fg:#f0eee9; --muted:#8d8b86; --accent:#e3c08a; --accent-soft:rgba(227,192,138,.13);
+    --ok:#7fbf9a; --warn:#d9946a;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  }
+  @media (prefers-color-scheme:light){
+    :root{ --bg:#faf8f4; --surface:#fffefb; --elev:#f2efe8; --border:#e0dbd1;
+           --fg:#1a1917; --muted:#77736b; --accent:#8a6a2f; --accent-soft:rgba(138,106,47,.10);
+           --ok:#3f7d5c; --warn:#a5613c; }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg); color:var(--fg); font:13.5px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    padding-bottom:88px; -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+
+  /* ---------- top bar ---------- */
+  header{
+    position:sticky; top:0; z-index:20; height:56px; display:flex; align-items:center; gap:28px;
+    padding:0 32px; border-bottom:1px solid var(--border); background:var(--bg);
+  }
+  .brand{font-size:14.5px;font-weight:600;letter-spacing:.01em}
+  .brand i{color:var(--accent);font-style:normal;margin:0 2px}
+  nav{display:flex;gap:22px;font-size:12.5px;color:var(--muted)}
+  nav button[aria-selected="true"]{color:var(--fg)}
+  .search{
+    margin-left:auto; width:260px; height:28px; border:1px solid var(--border); border-radius:7px;
+    display:flex; align-items:center; padding:0 10px; color:var(--muted); font-size:12px;
+    background:var(--surface);
+  }
+
+  /* ---------- layout ---------- */
+  .wrap{max-width:1080px;margin:0 auto;padding:0 32px;
+        transition:padding-right .22s cubic-bezier(.22,.7,.3,1)}
+  @media (min-width:1180px){ body.ins-open .wrap{padding-right:400px}
+    .scrim{display:none} }
+
+  /* ---------- album ---------- */
+  .hero{display:grid;grid-template-columns:264px 1fr;gap:36px;padding:40px 0 34px;align-items:end}
+  .art{
+    aspect-ratio:1;border-radius:3px;border:1px solid var(--border);
+    background:
+      radial-gradient(120% 90% at 20% 10%,#3a3550 0%,transparent 60%),
+      radial-gradient(90% 80% at 85% 80%,#6b4a2e 0%,transparent 55%),
+      linear-gradient(160deg,#17161c,#0e0d11);
+    position:relative;overflow:hidden;
+  }
+  .art::after{
+    content:"";position:absolute;inset:0;
+    background:repeating-linear-gradient(115deg,rgba(255,255,255,.035) 0 1px,transparent 1px 9px);
+  }
+  .eyebrow{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  h1{font-family:var(--serif);font-size:40px;line-height:1.06;font-weight:400;margin:8px 0 10px;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:12.5px}
+  .sub b{color:var(--fg);font-weight:500}
+  .summary{margin-top:20px;font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .actions{display:flex;gap:10px;margin-top:18px}
+  .btn{
+    height:30px;padding:0 16px;border-radius:15px;display:inline-flex;align-items:center;gap:7px;
+    background:var(--accent);color:#12110f;font-weight:600;font-size:12px;
+  }
+  .btn.ghost{background:none;border:1px solid var(--border);color:var(--muted);font-weight:500}
+
+  /* ---------- tracklist ---------- */
+  .head{display:grid;grid-template-columns:32px 1fr 118px 56px;gap:16px;padding:0 8px 8px;
+        font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);
+        border-bottom:1px solid var(--border)}
+  .head span:nth-child(3),.head span:nth-child(4){text-align:right}
+  .track{display:grid;grid-template-columns:32px 1fr 118px 56px;gap:16px;align-items:center;
+         padding:7px 8px;border-radius:5px}
+  .track:hover{background:var(--elev)}
+  .num{color:var(--muted);font-variant-numeric:tabular-nums;font-size:11.5px}
+  .tt{display:flex;align-items:baseline;gap:9px;min-width:0}
+  .tt .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tt .from{font-size:10.5px;color:var(--muted);white-space:nowrap}
+  .dur{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:11.5px}
+  .chip{
+    justify-self:end;font-size:10px;letter-spacing:.05em;padding:3px 9px;border-radius:999px;
+    border:1px solid currentColor;white-space:nowrap;
+  }
+  .chip.hi{color:var(--accent)}
+  .chip.ls{color:var(--ok)}
+  .chip.lo{color:var(--warn)}
+  .chip:hover{background:var(--accent-soft)}
+  .foot{color:var(--muted);font-size:10.5px;padding:14px 8px 40px}
+
+  /* ---------- library ---------- */
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:26px 20px;padding:34px 0 60px}
+  .card .art{width:100%}
+  .card h3{font-size:12.5px;font-weight:500;margin:10px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card p{margin:0;font-size:11px;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+  .card p span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .card p span:last-child{white-space:nowrap;flex:none}
+  .card .dot{color:var(--ok)}
+  .section{font-family:var(--serif);font-size:22px;font-weight:400;margin:0}
+
+  /* ---------- inspector ---------- */
+  .scrim{position:fixed;inset:56px 0 0 0;background:rgba(0,0,0,.34);opacity:0;pointer-events:none;
+         transition:opacity .18s ease;z-index:30}
+  .scrim.open{opacity:1;pointer-events:auto}
+  aside{
+    position:fixed;top:56px;right:0;bottom:88px;width:352px;background:var(--surface);
+    border-left:1px solid var(--border);z-index:40;transform:translateX(102%);
+    transition:transform .22s cubic-bezier(.22,.7,.3,1);display:flex;flex-direction:column;
+  }
+  aside.open{transform:none}
+  .ins-head{padding:20px 22px 14px;border-bottom:1px solid var(--border)}
+  .ins-head .eyebrow{margin-bottom:6px}
+  .ins-head h2{font-size:14px;font-weight:600;margin:0}
+  .ins-body{padding:16px 22px;overflow:auto;flex:1;min-height:0}
+  .grp{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+  .src{
+    border:1px solid var(--border);border-radius:6px;padding:11px 13px;margin-bottom:9px;width:100%;
+    text-align:left;display:block;
+  }
+  .src .t{font-size:12px;display:flex;justify-content:space-between;gap:8px}
+  .src .m{font-size:10.5px;color:var(--muted);margin-top:3px}
+  .src.sel{border-color:var(--accent);background:var(--accent-soft)}
+  .src.sel .t{color:var(--accent)}
+  .src.off{border-style:dashed;opacity:.6}
+  .caps{margin-top:18px;border-top:1px solid var(--border);padding-top:14px}
+  .cap{display:flex;justify-content:space-between;font-size:11.5px;padding:3px 0}
+  .cap .yes{color:var(--ok)} .cap .no{color:var(--warn)}
+  .ins-foot{padding:14px 22px 20px;border-top:1px solid var(--border)}
+  .pin{width:100%;height:34px;border-radius:7px;border:1px solid var(--accent);color:var(--accent);font-size:12px}
+  .pin:hover{background:var(--accent-soft)}
+  .note{font-size:10.5px;color:var(--muted);margin-top:12px;line-height:1.45}
+
+  /* ---------- now playing ---------- */
+  .now{
+    position:fixed;left:0;right:0;bottom:0;height:76px;z-index:25;
+    background:var(--surface);border-top:1px solid var(--border);
+    display:grid;grid-template-columns:1fr 320px 1fr;align-items:center;gap:20px;padding:0 24px;
+  }
+  .np{display:flex;align-items:center;gap:12px;min-width:0}
+  .np .mini{width:42px;height:42px;border-radius:3px;border:1px solid var(--border);
+    background:radial-gradient(120% 90% at 20% 10%,#3a3550,transparent 60%),linear-gradient(160deg,#17161c,#0e0d11)}
+  .np .tt2{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .np .st{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ctl{display:flex;flex-direction:column;gap:8px;justify-self:center;width:100%;max-width:320px}
+  .row{display:flex;align-items:center;gap:14px}
+  .row .ic{color:var(--muted);font-size:13px}
+  .row .ic.main{color:var(--fg);font-size:15px}
+  .seek{flex:1;height:3px;border-radius:2px;background:var(--border);position:relative}
+  .seek i{position:absolute;inset:0 36% 0 0;background:var(--accent);border-radius:2px}
+  .seek b{position:absolute;right:36%;top:-3px;width:9px;height:9px;border-radius:50%;background:var(--accent)}
+  .times{display:flex;justify-content:space-between;font-size:9.5px;color:var(--muted);
+         font-variant-numeric:tabular-nums}
+  .np-right{justify-self:end;text-align:right}
+  .np-right .badge{font-size:10px;color:var(--accent);border:1px solid currentColor;
+                   padding:3px 9px;border-radius:999px;display:inline-block}
+  .np-right .cap2{font-size:9.5px;color:var(--muted);margin-top:5px}
+
+  /* ---------- toast ---------- */
+  .toast{
+    position:fixed;left:50%;bottom:100px;transform:translate(-50%,12px);z-index:60;
+    background:var(--elev);border:1px solid var(--border);border-radius:7px;padding:9px 15px;
+    font-size:12px;opacity:0;transition:.2s;pointer-events:none;
+  }
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  [hidden]{display:none !important}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">blob<i>·</i>music</div>
+  <nav>
+    <button data-view="album" aria-selected="true">Álbum</button>
+    <button data-view="library" aria-selected="false">Biblioteca</button>
+    <button aria-selected="false">Cola</button>
+  </nav>
+  <div class="search">Buscar en 4 fuentes…</div>
+</header>
+
+<!-- ================= ALBUM ================= -->
+<section id="view-album" class="wrap">
+  <div class="hero">
+    <div class="art"></div>
+    <div>
+      <div class="eyebrow">Álbum · 1975</div>
+      <h1>A Night at the Opera</h1>
+      <div class="sub"><b>Queen</b> · 12 pistas · 43 min</div>
+      <div class="summary">
+        <span>Mejor disponible</span>
+        <span class="chip hi">FLAC 24/96</span>
+        <span>· 4 fuentes · 2 pistas solo en Apple</span>
+      </div>
+      <div class="actions">
+        <button class="btn">Reproducir</button>
+        <button class="btn ghost">Aleatorio</button>
+        <button class="btn ghost" id="open-inspector">Fuentes</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="head"><span>#</span><span>Título</span><span>Calidad</span><span>Dur.</span></div>
+  <div id="tracks"></div>
+  <div class="foot">* el tier real no coincide con el pedido: lo decide el sistema, no la app.</div>
+</section>
+
+<!-- ================= LIBRARY ================= -->
+<section id="view-library" class="wrap" hidden>
+  <div style="display:flex;align-items:baseline;justify-content:space-between;padding:36px 0 0">
+    <h2 class="section">Recién agregado</h2>
+    <div class="sub">1 284 pistas · 96 álbumes · 3 fuentes</div>
+  </div>
+  <div class="grid" id="grid"></div>
+</section>
+
+<!-- ================= INSPECTOR ================= -->
+<div class="scrim" id="scrim"></div>
+<aside id="inspector">
+  <div class="ins-head">
+    <div class="eyebrow">Fuentes</div>
+    <h2 id="ins-title">Bohemian Rhapsody</h2>
+  </div>
+  <div class="ins-body">
+    <p class="grp">Ordenadas por Quality Ladder</p>
+    <div id="ins-sources"></div>
+    <div class="caps">
+      <p class="grp">Transport Capabilities</p>
+      <div id="ins-caps"></div>
+    </div>
+    <p class="note" id="ins-note"></p>
+  </div>
+  <div class="ins-foot">
+    <button class="pin" id="pin">Fijar esta fuente para la pista</button>
+  </div>
+</aside>
+
+<!-- ================= NOW PLAYING ================= -->
+<footer class="now">
+  <div class="np">
+    <div class="mini"></div>
+    <div style="min-width:0">
+      <div class="tt2" id="np-title">Bohemian Rhapsody — Queen</div>
+      <div class="st" id="np-sub">FLAC 24/96 · Local · bit-perfect</div>
+    </div>
+  </div>
+  <div class="ctl">
+    <div class="row">
+      <span class="ic">◀◀</span>
+      <span class="ic main">▶</span>
+      <span class="ic">▶▶</span>
+      <span class="seek"><i></i><b></b></span>
+    </div>
+    <div class="times"><span>1:43</span><span>5:54</span></div>
+  </div>
+  <div class="np-right">
+    <span class="badge" id="np-badge">FLAC 24/96</span>
+    <div class="cap2" id="np-cap">HAL directo · hog mode · sin resampleo</div>
+  </div>
+</footer>
+
+<div class="toast" id="toast">Fuente fijada · se sincroniza por CloudKit</div>
+
+<script>
+const SRCP = {
+  local:   { name:'Local', codec:'FLAC', method:'HAL · bit-perfect · gapless',
+             caps:{seek:1,gapless:1,rateMatch:1,appVolume:0,equalizer:0,qualityControl:1},
+             note:'Archivo medido con AudioFile, no metadata del provider.' },
+  rd:      { name:'Real-Debrid', codec:'FLAC', method:'URL efímera · cache tee',
+             caps:{seek:1,gapless:1,rateMatch:1,appVolume:1,equalizer:1,qualityControl:1},
+             note:'La URL se re-resuelve en cada play; el archivo se cachea a disco.' },
+  apple:   { name:'Apple Music', codec:'ALAC', method:'MusicKit · ApplicationMusicPlayer',
+             caps:{seek:1,gapless:0,rateMatch:0,appVolume:0,equalizer:0,qualityControl:0},
+             note:'El tier lossless lo decide el ajuste del sistema. El asterisco aparece cuando no coincide.' },
+  spotify: { name:'Spotify', codec:'—', method:'plugin sin instalar', off:true, caps:{},
+             note:'Instalar desde Plugins. Sin Grant de credenciales no puede autenticarse.' }
+};
+const S = (p,bits,rate,tier)=>({p,bits,rate,tier});
+const label = s => s.tier ? s.tier : (s.bits ? `${SRCP[s.p].codec} ${s.bits}/${s.rate}` : '—');
+const rank = s => s.bits*1000 + s.rate;
+const clsFor = s => (s.tier && s.tier.includes('*')) || !s.bits ? 'lo' : (s.bits >= 24 ? 'hi' : 'ls');
+const resolved = t => [...t.sources].filter(s=>!SRCP[s.p].off)
+  .sort((a,b)=> rank(b)-rank(a) || (a.p==='local'?-1:1))[0];
+
+const CAPS = [
+  ['seek','seek'], ['gapless','gapless'], ['rateMatch','rate match'],
+  ['appVolume','volumen de app'], ['equalizer','EQ / crossfade'], ['qualityControl','control de calidad']
+];
+
+const TRACKS = [
+  {title:'Death on Two Legs',           dur:'3:43', sources:[S('local',24,96), S('apple',24,48)]},
+  {title:'Lazing on a Sunday Afternoon',dur:'1:08', sources:[S('local',24,96), S('apple',24,48)]},
+  {title:"I'm in Love with My Car",     dur:'3:05', sources:[S('rd',16,44),   S('apple',24,48)]},
+  {title:"You're My Best Friend",       dur:'2:50', sources:[S('local',24,96), S('apple',24,48)]},
+  {title:"'39",                         dur:'3:30', sources:[S('rd',16,44),   S('apple',24,48)]},
+  {title:'Sweet Lady',                  dur:'4:03', sources:[S('local',16,44), S('rd',16,44)]},
+  {title:'Seaside Rendezvous',          dur:'2:15', sources:[S('apple',24,48)]},
+  {title:"The Prophet's Song",          dur:'8:21', sources:[S('apple',24,48), S('rd',16,44)]},
+  {title:'Love of My Life',             dur:'3:39', sources:[S('apple',24,48), S('local',24,96)]},
+  {title:'Good Company',                dur:'3:23', sources:[S('apple',0,0,'AAC 256*')]},
+  {title:'Bohemian Rhapsody',           dur:'5:54', sources:[S('local',24,96), S('rd',16,44), S('apple',24,48), S('spotify',0,0)]},
+  {title:'God Save the Queen',          dur:'1:11', sources:[S('rd',16,44)]}
+];
+
+const tracksEl = document.getElementById('tracks');
+TRACKS.forEach((t,i)=>{
+  const best = resolved(t);
+  const row = document.createElement('div');
+  row.className = 'track';
+  row.innerHTML = `
+    <span class="num">${i+1}</span>
+    <span class="tt"><span class="name">${t.title}</span><span class="from">${SRCP[best.p].name}</span></span>
+    <button class="chip ${clsFor(best)}" data-i="${i}">${label(best)}</button>
+    <span class="dur">${t.dur}</span>`;
+  tracksEl.appendChild(row);
+});
+
+/* ---------- inspector ---------- */
+const inspector = document.getElementById('inspector');
+const scrim = document.getElementById('scrim');
+let current = 0, selected = 'local';
+
+function sorted(t){
+  return [...t.sources].sort((a,b)=> rank(b)-rank(a) || (a.p==='local'?-1:1));
+}
+function openInspector(i, forced){
+  current = i;
+  const t = TRACKS[i];
+  selected = forced || resolved(t).p;
+  document.getElementById('ins-title').textContent = t.title;
+  const list = document.getElementById('ins-sources');
+  list.innerHTML = '';
+  sorted(t).forEach(s=>{
+    const sc = SRCP[s.p];
+    const on = s.p === selected;
+    const b = document.createElement('button');
+    b.className = 'src' + (on?' sel':'') + (sc.off?' off':'');
+    b.innerHTML = `<div class="t"><span>${sc.name}${s.bits?' · '+label(s):''}</span>
+      <span>${on?'✓':''}</span></div>
+      <div class="m">${sc.method}</div>`;
+    b.onclick = ()=>{ openInspector(i, s.p); };
+    list.appendChild(b);
+  });
+  const sc = SRCP[selected];
+  document.getElementById('ins-caps').innerHTML = sc.off
+    ? '<div class="cap"><span>sin transport</span><span class="no">✕</span></div>'
+    : CAPS.map(([k,l])=>`<div class="cap"><span>${l}</span><span class="${sc.caps[k]?'yes':'no'}">${sc.caps[k]?'✓':'✕'}</span></div>`).join('');
+  document.getElementById('ins-note').textContent = sc.note;
+  inspector.classList.add('open'); scrim.classList.add('open');
+  document.body.classList.add('ins-open');
+}
+function closeInspector(){ inspector.classList.remove('open'); scrim.classList.remove('open');
+  document.body.classList.remove('ins-open'); }
+
+tracksEl.addEventListener('click', e=>{
+  const chip = e.target.closest('.chip');
+  if(chip) openInspector(+chip.dataset.i);
+});
+document.getElementById('open-inspector').onclick = ()=>openInspector(current);
+scrim.onclick = closeInspector;
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeInspector(); });
+
+document.getElementById('pin').onclick = ()=>{
+  const t = TRACKS[current];
+  const s = t.sources.find(x=>x.p===selected) || resolved(t);
+  const sc = SRCP[s.p];
+  const toast = document.getElementById('toast');
+  if (sc.off || !s.bits) {
+    toast.textContent = 'No se puede fijar: ese plugin no tiene transport';
+    toast.classList.add('on'); setTimeout(()=>toast.classList.remove('on'), 2600); return;
+  }
+  const chip = document.querySelector(`#tracks .chip[data-i="${current}"]`);
+  if (chip) {
+    chip.textContent = label(s);
+    chip.className = 'chip ' + clsFor(s);
+    chip.style.borderStyle = 'solid';
+    chip.style.fontWeight = '600';
+    chip.closest('.track').querySelector('.from').textContent = sc.name;
+  }
+  toast.textContent = `Override guardado: ${sc.name} para “${t.title}” · State Sync`;
+  toast.classList.add('on'); setTimeout(()=>toast.classList.remove('on'), 2600);
+};
+
+/* ---------- library ---------- */
+const ALBUMS = [
+  ['A Night at the Opera','Queen','FLAC 24/96'], ['Blonde','Frank Ocean','ALAC 16/44'],
+  ['In Rainbows','Radiohead','FLAC 24/88'], ['To Pimp a Butterfly','Kendrick Lamar','ALAC 24/48'],
+  ['Punisher','Phoebe Bridgers','AAC 256*'], ['Selected Ambient Works 85–92','Aphex Twin','FLAC 16/44'],
+  ['Vespertine','Björk','FLAC 24/96'], ['The Colour in Anything','James Blake','ALAC 16/44']
+];
+const grid = document.getElementById('grid');
+ALBUMS.forEach(([n,a,q],i)=>{
+  const d = document.createElement('div');
+  d.className = 'card';
+  const hue = (i*47)%360;
+  d.innerHTML = `
+    <div class="art" style="background:
+      radial-gradient(120% 90% at ${20+i*7}% 10%, hsl(${hue} 28% 26%) 0%, transparent 62%),
+      linear-gradient(160deg, hsl(${hue} 16% 14%), hsl(${(hue+30)%360} 12% 8%))"></div>
+    <h3>${n}</h3>
+    <p><span>${a}</span><span class="${q.includes('*')?'':'dot'}">${q}</span></p>`;
+  grid.appendChild(d);
+});
+
+/* ---------- view switch ---------- */
+document.querySelectorAll('nav button[data-view]').forEach(b=>{
+  b.onclick = ()=>{
+    document.querySelectorAll('nav button[data-view]').forEach(x=>x.setAttribute('aria-selected','false'));
+    b.setAttribute('aria-selected','true');
+    const v = b.dataset.view;
+    document.getElementById('view-album').hidden = v!=='album';
+    document.getElementById('view-library').hidden = v!=='library';
+    closeInspector();
+  };
+});
+</script>
+</body>
+</html>
