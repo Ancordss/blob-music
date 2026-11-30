@@ -30,7 +30,11 @@ public struct QualityTier: Hashable, Codable, Sendable, Comparable {
   public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rank < rhs.rank }
 
   public var label: String {
-    isLossless ? "\(codec.rawValue.uppercased()) \(bitDepth)/\(sampleRateHz / 1000)"
-               : "\(codec.rawValue.uppercased()) \(bitrateKbps)"
+    let name = codec.rawValue.uppercased()
+    if isLossless {
+      guard sampleRateHz > 0 else { return "\(name) \(bitDepth)-bit" }
+      return "\(name) \(bitDepth)/\(sampleRateHz / 1000)"
+    }
+    return bitrateKbps > 0 ? "\(name) \(bitrateKbps)" : name
   }
 }

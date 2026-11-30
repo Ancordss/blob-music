@@ -21,6 +21,12 @@ public struct HTTPPluginClient: PluginClient {
     try await get(StreamResponse.self, PluginRequest.stream(base, type: type, id: id))
   }
 
+  public func search(from base: URL, type: String, catalogId: String,
+                     query: String) async throws -> PluginItems {
+    try await get(PluginItems.self,
+                  PluginRequest.catalogSearch(base, type: type, id: catalogId, query: query))
+  }
+
   private func get<T: Decodable>(_ type: T.Type, _ url: URL) async throws -> T {
     var request = URLRequest(url: url, timeoutInterval: timeout)
     request.setValue("application/json", forHTTPHeaderField: "Accept")

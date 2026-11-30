@@ -93,6 +93,32 @@ public struct PluginItems: Decodable, Sendable {
     public let artist: String?
     public let album: String?
     public let durationMs: Int?
+
+    private enum CodingKeys: String, CodingKey {
+      case id, type, name, poster, artist, album, durationMs
+    }
+
+    public init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      id = try container.decode(String.self, forKey: .id)
+      name = try container.decode(String.self, forKey: .name)
+      type = try container.decodeIfPresent(String.self, forKey: .type) ?? "track"
+      poster = try container.decodeIfPresent(String.self, forKey: .poster)
+      artist = Self.text(container, .artist)
+      album = Self.text(container, .album)
+      durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
+    }
+
+    /// Algunos plugins (Internet Archive entre ellos) mandan listas donde el
+    /// protocolo dice string. Se aceptan las dos formas.
+    private static func text(_ container: KeyedDecodingContainer<CodingKeys>,
+                             _ key: CodingKeys) -> String? {
+      if let single = try? container.decodeIfPresent(String.self, forKey: key) { return single }
+      if let list = try? container.decodeIfPresent([String].self, forKey: key) {
+        return list.isEmpty ? nil : list.joined(separator: ", ")
+      }
+      return nil
+    }
   }
 
   public let items: [Item]
@@ -101,9 +127,14 @@ public struct PluginItems: Decodable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    items = (try? container.decode([Item].self, forKey: .metas))
-      ?? (try? container.decode([Item].self, forKey: .items))
-      ?? []
+    let key: CodingKeys = container.contains(.metas) ? .metas : .items
+    guard container.contains(key) else {
+      items = []
+      return
+    }
+    // Un item malformado no puede vaciar el catálogo entero: se descarta solo.
+    let wrapped = (try? container.decode([Failable<Item>].self, forKey: key)) ?? []
+    items = wrapped.compactMap(\.value)
   }
 }
 
@@ -126,5 +157,13 @@ extension PluginManifest {
     PluginManifest(id: id, version: version, name: name, description: description,
                    resources: resources, types: types, catalogs: catalogs,
                    idPrefixes: prefixes, logo: logo)
+  }
+}
+
+/// Decodifica un elemento; si falla, se descarta sin romper el array.
+private struct Failable<T: Decodable>: Decodable {
+  let value: T?
+  init(from decoder: Decoder) throws {
+    value = try? T(from: decoder)
   }
 }

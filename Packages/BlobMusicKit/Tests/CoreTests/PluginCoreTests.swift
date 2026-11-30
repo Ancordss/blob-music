@@ -65,6 +65,32 @@ struct PluginManifestTests {
   }
 }
 
+@Suite("PluginItems")
+struct PluginItemsTests {
+  @Test func skipsMalformedItemsInsteadOfEmptyingTheCatalog() throws {
+    let json = #"""
+    { "metas": [
+      { "id": "a", "type": "track", "name": "A" },
+      { "id": "b" },
+      { "id": "c", "type": "track", "name": "C", "artist": ["x", "y"] }
+    ] }
+    """#
+    let page = try JSONDecoder().decode(PluginItems.self, from: Data(json.utf8))
+    #expect(page.items.map(\.id) == ["a", "c"])
+  }
+
+  @Test func acceptsItemsKeyToo() throws {
+    let json = #"{ "items": [{ "id": "a", "type": "track", "name": "A" }] }"#
+    let page = try JSONDecoder().decode(PluginItems.self, from: Data(json.utf8))
+    #expect(page.items.count == 1)
+  }
+
+  @Test func missingBothKeysIsEmptyNotCrash() throws {
+    let page = try JSONDecoder().decode(PluginItems.self, from: Data("{}".utf8))
+    #expect(page.items.isEmpty)
+  }
+}
+
 @Suite("StreamAggregator")
 struct StreamAggregatorTests {
   private func entry(_ codec: String, _ bitDepth: Int?, _ rate: Int?, _ kbps: Int?,

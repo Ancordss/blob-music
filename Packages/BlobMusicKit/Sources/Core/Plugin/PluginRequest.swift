@@ -17,6 +17,15 @@ public enum PluginRequest {
     return url
   }
 
+  /// `/catalog/{type}/{id}/{extra}.json` — forma canónica de Stremio para
+  /// catálogos con extras. Solo se codifica el valor; `=` y `&` viajan legibles.
+  public static func catalogSearch(_ base: URL, type: String, id: String, query: String) -> URL {
+    var allowed = CharacterSet.urlPathAllowed
+    allowed.remove(charactersIn: ":/?#[]@!$&'()*+,;=")
+    let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
+    return path(base, ["catalog", type, id, "search=\(encoded).json"])
+  }
+
   public static func meta(_ base: URL, type: String, id: String) -> URL {
     path(base, ["meta", type, "\(id).json"])
   }

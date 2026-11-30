@@ -33,6 +33,8 @@ final class AppModel: ObservableObject {
 
   // Búsqueda
   @Published var query = ""
+  @Published var searchResults: [PluginItems.Item] = []
+  @Published var searching = false
   @Published var newPluginURL = ""
   @Published var tokenDraft = ""
 
@@ -44,6 +46,8 @@ final class AppModel: ObservableObject {
   @Published var currentTint: Color = .teal
   @Published var errorMessage: String?
   @Published var history: [String] = []
+  @Published private(set) var queue: [PluginItems.Item] = []
+  @Published private(set) var queueIndex: Int?
 
   // Debrid
   @Published var torboxToken = ""
@@ -79,9 +83,9 @@ final class AppModel: ObservableObject {
   // MARK: - ciclo de vida
 
   init() {
-    pluginURLs = UserDefaults.standard.stringArray(forKey: "pluginURLs") ?? [
-      "http://127.0.0.1:8787", "http://127.0.0.1:8788",
-    ]
+    let seed = ["http://127.0.0.1:8789", "http://127.0.0.1:8787", "http://127.0.0.1:8788"]
+    let stored = UserDefaults.standard.stringArray(forKey: "pluginURLs") ?? []
+    pluginURLs = seed + stored.filter { !seed.contains($0) }
     torboxToken = Self.loadToken()
     debridStatus = torboxToken.isEmpty ? "sin conectar" : "conectado"
   }
@@ -122,17 +126,26 @@ final class AppModel: ObservableObject {
     await reloadPlugins()
   }
 
+  /// Cada fila es un catálogo de UN plugin: agregar aquí mezclaría los
+  /// catálogos de todos los plugins bajo el título de uno solo.
   private func loadCatalogs() async {
-    let search = PluginSearch(client: client, registry: registry)
     var collected: [CatalogRow] = []
     for plugin in registry.enabled {
       for catalog in plugin.manifest.catalogs {
-        let result = await search.catalog(type: catalog.type, id: catalog.id)
-        if !result.items.isEmpty {
+        let needsSearch = (catalog.extra ?? []).contains {
+          $0.name == "search" && $0.isRequired == true
+        }
+        if needsSearch { continue }
+        do {
+          let page = try await client.catalogs(from: plugin.base, type: catalog.type,
+                                               id: catalog.id, skip: 0)
+          guard !page.items.isEmpty else { continue }
           collected.append(CatalogRow(
             id: "\(plugin.id)::\(catalog.id)",
             title: "\(catalog.name ?? catalog.id) · \(plugin.manifest.name)",
-            items: result.items))
+            items: page.items))
+        } catch {
+          pluginErrors.append("\(plugin.id)/\(catalog.id): \(Self.describe(error))")
         }
       }
     }
@@ -146,9 +159,45 @@ final class AppModel: ObservableObject {
     selectedPluginId = pluginId
     streams = []
     streamsLoading = true
+
+    if queue.isEmpty {
+      queue = filteredItems
+      queueIndex = queue.firstIndex(of: item)
+    } else if let index = queue.firstIndex(of: item) {
+      queueIndex = index
+    }
+
     let search = PluginSearch(client: client, registry: registry)
     streams = await search.streams(type: item.type, id: item.id)
     streamsLoading = false
+  }
+
+  func next() async {
+    guard let index = queueIndex, queue.indices.contains(index + 1) else { return }
+    await playQueueItem(at: index + 1)
+  }
+
+  func previous() async {
+    guard let index = queueIndex, index > 0, queue.indices.contains(index - 1) else { return }
+    await playQueueItem(at: index - 1)
+  }
+
+  func playQueueItem(at index: Int) async {
+    guard queue.indices.contains(index) else { return }
+    let item = queue[index]
+    await open(item)
+    if let best = streams.first { await play(best) }
+  }
+
+  func runSearch() async {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { searchResults = []; return }
+    searching = true
+    let result = await PluginSearch(client: client, registry: registry)
+      .search(type: "track", query: trimmed)
+    searchResults = result.items
+    pluginErrors = result.failures.map { "búsqueda falló en \($0)" }
+    searching = false
   }
 
   func closeStreams() {

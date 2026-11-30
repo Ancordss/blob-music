@@ -22,6 +22,11 @@ public struct StubPluginClient: PluginClient {
     try decode(StreamResponse.self, path: "stream/\(type)/\(id).json")
   }
 
+  public func search(from base: URL, type: String, catalogId: String,
+                     query: String) async throws -> PluginItems {
+    try decode(PluginItems.self, path: "catalog/\(type)/\(catalogId)/search=\(query).json")
+  }
+
   private func decode<T: Decodable>(_ type: T.Type, path: String) throws -> T {
     if failingPaths.contains(path) { throw PluginError.transport(path) }
     guard let data = responses[path] else { throw PluginError.transport(path) }

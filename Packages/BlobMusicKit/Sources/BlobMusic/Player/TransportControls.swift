@@ -5,10 +5,10 @@ struct TransportControls: View {
 
   var body: some View {
     HStack(spacing: 44) {
-      Button { } label: {
+      Button { Task { await model.previous() } } label: {
         Image(systemName: "backward.fill").font(.system(size: 24))
       }
-      .buttonStyle(.plain).disabled(true).opacity(0.3)
+      .buttonStyle(.plain)
 
       Button { model.togglePlay() } label: {
         Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
@@ -17,10 +17,10 @@ struct TransportControls: View {
       .buttonStyle(.plain)
       .keyboardShortcut(.space, modifiers: [])
 
-      Button { } label: {
+      Button { Task { await model.next() } } label: {
         Image(systemName: "forward.fill").font(.system(size: 24))
       }
-      .buttonStyle(.plain).disabled(true).opacity(0.3)
+      .buttonStyle(.plain)
     }
     .padding(.top, 8)
   }

@@ -8,7 +8,11 @@ struct DiscoverView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         HStack(alignment: .firstTextBaseline) {
-          Text("Descubrir").font(.system(size: 28, weight: .semibold))
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Descubrir").font(.system(size: 28, weight: .semibold))
+            Text("\(model.plugins.count) plugins · \(model.rows.count) catálogos")
+              .font(.system(size: 11)).foregroundStyle(.secondary)
+          }
           Spacer()
           if model.loadingPlugins { ProgressView().controlSize(.small) }
           Button("Recargar") { Task { await model.reloadPlugins() } }
@@ -60,24 +64,33 @@ struct DiscoverView: View {
 struct SearchView: View {
   @EnvironmentObject private var model: AppModel
 
+  private var results: [PluginItems.Item] {
+    model.searchResults.isEmpty ? model.filteredItems : model.searchResults
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Text("Buscar").font(.system(size: 28, weight: .semibold))
-      TextField("Título o artista…", text: Binding(get: { model.query }, set: { model.query = $0 }))
-        .textFieldStyle(.roundedBorder)
-        .frame(maxWidth: 420)
+      HStack(spacing: 8) {
+        TextField("Título o artista…", text: Binding(get: { model.query }, set: { model.query = $0 }))
+          .textFieldStyle(.roundedBorder)
+          .frame(maxWidth: 420)
+          .onSubmit { Task { await model.runSearch() } }
+        Button("Buscar") { Task { await model.runSearch() } }
+        if model.searching { ProgressView().controlSize(.small) }
+      }
 
       if model.query.isEmpty {
-        Text("Escribe para filtrar lo que publican tus plugins.")
+        Text("Escribe y pulsa Buscar: consulta en paralelo a todos los plugins.")
           .font(.system(size: 12)).foregroundStyle(.secondary)
-      } else if model.filteredItems.isEmpty {
-        Text("Sin resultados en \(model.plugins.count) plugins.").font(.system(size: 12))
-          .foregroundStyle(.secondary)
+      } else if results.isEmpty && !model.searching {
+        Text("Sin resultados en \(model.plugins.count) plugins.")
+          .font(.system(size: 12)).foregroundStyle(.secondary)
       }
 
       ScrollView {
         VStack(spacing: 0) {
-          ForEach(model.filteredItems) { item in
+          ForEach(results) { item in
             Button { Task { await model.open(item) } } label: {
               HStack {
                 Text(item.name)

@@ -10,7 +10,7 @@ struct TorBoxTests {
   private let downloadJSON = #"{"success":true,"detail":"ok","data":"https://cdn.torbox/1.flac"}"#
 
   private func provider(_ http: ScriptedHTTP) -> TorBoxProvider {
-    TorBoxProvider(token: "TB-KEY", http: http)
+    TorBoxProvider(token: "TB-KEY", http: http, allowUncached: false)
   }
 
   @Test func resolvesCachedTorrent() async throws {
@@ -102,6 +102,41 @@ struct TorBoxTests {
     ])
     await #expect(throws: DebridError.unauthorized) {
       _ = try await provider(http).resolve(DebridLink(kind: .torrent(infoHash: hash, fileIdx: nil)))
+    }
+  }
+
+  @Test func uncachedTorrentPollsUntilDownloaded() async throws {
+    let pending = #"{"success":true,"data":{"id":7,"hash":"0123456789abcdef0123456789abcdef01234567","download_present":false,"download_state":"downloading","progress":12.5,"files":[]}}"#
+    let ready = #"{"success":true,"data":{"id":7,"hash":"0123456789abcdef0123456789abcdef01234567","download_present":true,"download_state":"cached","files":[{"id":4,"name":"Queen - Opera/01.flac","short_name":"01.flac","mimetype":"audio/flac","size":1000}]}}"#
+    let http = ScriptedHTTP([
+      .init(method: "POST", pathSuffix: "/torrents/createtorrent", status: 200,
+            body: #"{"success":true,"data":{"hash":"0123456789abcdef0123456789abcdef01234567","torrent_id":7}}"#),
+      .init(method: "GET", pathSuffix: "/torrents/mylist", status: 200, body: pending),
+      .init(method: "GET", pathSuffix: "/torrents/mylist", status: 200, body: ready),
+      .init(method: "GET", pathSuffix: "/torrents/mylist", status: 200, body: ready),
+      .init(method: "GET", pathSuffix: "/torrents/requestdl", status: 200, body: downloadJSON),
+    ])
+    let provider = TorBoxProvider(token: "TB-KEY", http: http, allowUncached: true,
+                                  maxPolls: 4, pollDelay: .milliseconds(1))
+    let url = try await provider.resolve(DebridLink(kind: .torrent(infoHash: hash, fileIdx: nil)))
+    #expect(url.absoluteString == "https://cdn.torbox/1.flac")
+
+    let create = try #require(http.log.first)
+    let body = String(decoding: create.body ?? Data(), as: UTF8.self)
+    #expect(!body.contains("add_only_if_cached"))
+  }
+
+  @Test func uncachedTimeoutExplainsProgress() async {
+    let pending = #"{"success":true,"data":{"id":7,"hash":"0123456789abcdef0123456789abcdef01234567","download_present":false,"download_state":"downloading","progress":42,"files":[]}}"#
+    let http = ScriptedHTTP([
+      .init(method: "POST", pathSuffix: "/torrents/createtorrent", status: 200,
+            body: #"{"success":true,"data":{"hash":"0123456789abcdef0123456789abcdef01234567","torrent_id":7}}"#),
+      .init(method: "GET", pathSuffix: "/torrents/mylist", status: 200, body: pending),
+    ])
+    let provider = TorBoxProvider(token: "TB-KEY", http: http, allowUncached: true,
+                                  maxPolls: 1, pollDelay: .milliseconds(1))
+    await #expect(throws: DebridError.self) {
+      _ = try await provider.resolve(DebridLink(kind: .torrent(infoHash: hash, fileIdx: nil)))
     }
   }
 

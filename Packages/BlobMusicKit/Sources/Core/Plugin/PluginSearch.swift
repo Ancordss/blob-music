@@ -52,6 +52,42 @@ public struct PluginSearch: Sendable {
     }
   }
 
+  /// Consulta los catálogos que declaran un extra `search`, en paralelo.
+  public func search(type: String, query: String) async -> CatalogResult {
+    let targets: [(InstalledPlugin, String)] = registry.enabled.flatMap { plugin in
+      plugin.manifest.catalogs
+        .filter { $0.type == type && ($0.extra ?? []).contains { $0.name == "search" } }
+        .map { (plugin, $0.id) }
+    }
+    let client = self.client
+    let timeout = self.timeout
+
+    return await withTaskGroup(of: (String, Result<PluginItems, PluginError>).self) { group in
+      for (plugin, catalogId) in targets {
+        group.addTask {
+          do {
+            let items = try await withTimeout(timeout) {
+              try await client.search(from: plugin.base, type: type,
+                                      catalogId: catalogId, query: query)
+            }
+            return (plugin.id, .success(items))
+          } catch {
+            return (plugin.id, .failure(error as? PluginError ?? .timeout))
+          }
+        }
+      }
+      var items: [PluginItems.Item] = []
+      var failures: [String] = []
+      for await (id, result) in group {
+        switch result {
+        case .success(let page): items.append(contentsOf: page.items)
+        case .failure: failures.append(id)
+        }
+      }
+      return CatalogResult(items: items, failures: Array(Set(failures)).sorted())
+    }
+  }
+
   public func streams(type: String, id: String) async -> [StreamCandidate] {
     let plugins = registry.plugins(for: id).filter { $0.manifest.servesStreams }
     let client = self.client

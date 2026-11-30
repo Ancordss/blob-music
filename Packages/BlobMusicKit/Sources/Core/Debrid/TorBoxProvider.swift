@@ -9,11 +9,24 @@ public struct TorBoxProvider: DebridProvider {
 
   private let token: String
   private let http: any DebridHTTP
+  private let allowUncached: Bool
+  private let maxPolls: Int
+  private let pollDelay: Duration
   private let base = URL(string: "https://api.torbox.app/v1/api")!
 
-  public init(token: String, http: any DebridHTTP = URLSessionDebridHTTP()) {
+  /// `allowUncached: true` añade el torrent aunque no esté cacheado y espera a
+  /// que TorBox lo descargue (planes de pago). Con `false` solo sirve lo
+  /// cacheado, que responde en segundos.
+  public init(token: String,
+              http: any DebridHTTP = URLSessionDebridHTTP(),
+              allowUncached: Bool = true,
+              maxPolls: Int = 24,
+              pollDelay: Duration = .seconds(2)) {
     self.token = token
     self.http = http
+    self.allowUncached = allowUncached
+    self.maxPolls = maxPolls
+    self.pollDelay = pollDelay
   }
 
   public func resolve(_ link: DebridLink) async throws -> URL {
@@ -28,7 +41,10 @@ public struct TorBoxProvider: DebridProvider {
   // MARK: - flujo
 
   private func resolveTorrent(hash: String, fileIdx: Int?) async throws -> URL {
-    let torrentId = try await cachedTorrentId(hash: hash)
+    let torrentId = try await torrentId(hash: hash)
+    if allowUncached {
+      try await waitUntilReady(torrentId: torrentId)
+    }
     let files = try await files(torrentId: torrentId)
     guard let file = pickFile(files, index: fileIdx) else {
       throw DebridError.rejected("el torrent no tiene archivos reproducibles")
@@ -36,16 +52,20 @@ public struct TorBoxProvider: DebridProvider {
     return try await downloadURL(torrentId: torrentId, fileId: file.id)
   }
 
-  private func cachedTorrentId(hash: String) async throws -> Int {
+  private func torrentId(hash: String) async throws -> Int {
+    var fields: [(String, String)] = [
+      ("magnet", "magnet:?xt=urn:btih:\(hash)"),
+      ("seed", "3"),
+    ]
+    if !allowUncached {
+      fields.append(("add_only_if_cached", "true"))
+    }
+
     let response = try await send(.init(
       method: "POST",
       url: base.appendingPathComponent("torrents/createtorrent"),
       headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"],
-      body: multipart([
-        ("magnet", "magnet:?xt=urn:btih:\(hash)"),
-        ("add_only_if_cached", "true"),
-        ("seed", "3"),
-      ])))
+      body: multipart(fields)))
 
     switch response.status {
     case 200..<300:
@@ -69,6 +89,30 @@ public struct TorBoxProvider: DebridProvider {
     default:
       throw DebridError.rejected(envelopeError(response) ?? "createtorrent HTTP \(response.status)")
     }
+  }
+
+  /// Sondea hasta que TorBox tenga los archivos en disco.
+  private func waitUntilReady(torrentId: Int) async throws {
+    var last: TBTorrent?
+    for _ in 0..<maxPolls {
+      let torrents = try await torrents(query: [
+        URLQueryItem(name: "id", value: String(torrentId)),
+        URLQueryItem(name: "bypass_cache", value: "true"),
+      ])
+      guard let torrent = torrents.first else { throw DebridError.rejected("torrent desapareció") }
+      last = torrent
+      if torrent.downloadPresent == true { return }
+      if let state = torrent.downloadState?.lowercased(),
+         ["cached", "completed", "uploading", "downloaded"].contains(state) {
+        return
+      }
+      if let state = torrent.downloadState?.lowercased(), state.contains("error") {
+        throw DebridError.rejected("TorBox: \(state)")
+      }
+      try await Task.sleep(for: pollDelay)
+    }
+    throw DebridError.rejected(
+      "sigue descargando en TorBox (\(last?.progress ?? 0)%) — vuelve a intentar en un minuto")
   }
 
   private func listTorrents(bypassCache: Bool) async throws -> [TBTorrent] {
@@ -205,6 +249,15 @@ struct TBTorrent: Decodable {
   let id: Int
   let hash: String
   let files: [TBFile]?
+  let downloadPresent: Bool?
+  let downloadState: String?
+  let progress: Double?
+
+  enum CodingKeys: String, CodingKey {
+    case id, hash, files, progress
+    case downloadPresent = "download_present"
+    case downloadState = "download_state"
+  }
 }
 
 struct TBFile: Decodable {
