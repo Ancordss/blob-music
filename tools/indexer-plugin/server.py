@@ -63,15 +63,21 @@ AUDIO_EXT = {"flac", "alac", "m4a", "mp3", "wav", "aiff", "aif", "opus", "ogg"}
 
 MANIFEST = {
     "id": "org.blobmusic.indexer",
-    "version": "2.1.0",
+    "version": "3.0.0",
     "name": "Indexer de audio",
-    "description": "Busca la pista en torrents y la entrega resuelta con tu debrid",
+    "description": "Busca la pista en Soulseek y torrents, y la entrega resuelta",
     "resources": ["stream"],
     "types": ["track"],
     "idPrefixes": ["lastfm:"],
     "config": [
         {"key": "torbox_api_key", "label": "TorBox API key", "secret": True,
-         "required": True, "placeholder": "torbox.app/settings"},
+         "required": False, "placeholder": "torbox.app/settings"},
+        {"key": "slskd_url", "label": "slskd URL", "secret": False,
+         "required": False, "placeholder": "http://127.0.0.1:5030"},
+        {"key": "slskd_api_key", "label": "slskd API key", "secret": True,
+         "required": False, "placeholder": "slskd → Ajustes → Web/API"},
+        {"key": "slskd_downloads", "label": "Carpeta de descargas de slskd",
+         "secret": False, "required": False, "placeholder": "/ruta/a/slskd/downloads"},
     ],
 }
 
@@ -336,6 +342,195 @@ def library_streams(key, artist, title, deadline):
     return streams
 
 
+# ---------- Soulseek (slskd) ----------
+
+_soulseek_searches = {}
+_soulseek_downloads = {}
+_soulseek_paths = {}
+
+
+def soulseek_settings(cfg):
+    base = (cfg.get("slskd_url") or os.environ.get("SLKSD_URL") or "").strip().rstrip("/")
+    key = (cfg.get("slskd_api_key") or os.environ.get("SLKSD_API_KEY") or "").strip()
+    folder = (cfg.get("slskd_downloads") or os.environ.get("SLKSD_DOWNLOADS") or "").strip()
+    return base, key, folder
+
+
+def slskd_call(base, key, method, path, payload=None, timeout=12):
+    url = "%s/api/v0/%s" % (base, path)
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = urllib.request.Request(url, method=method, data=data, headers={
+        "X-API-Key": key, "Content-Type": "application/json",
+        "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read()
+            return response.status, (json.loads(body) if body.strip() else None)
+    except urllib.error.HTTPError as error:
+        return error.code, None
+    except Exception as error:
+        sys.stderr.write("[indexer] slskd: %s\n" % error)
+        return 0, None
+
+
+def soulseek_candidates(base, key, artist, title, deadline):
+    """Busca en Soulseek y devuelve los archivos que son la pista, mejor primero."""
+    term = ("%s %s" % (artist, title)).strip()
+    cached = _soulseek_searches.get(term)
+    if cached and time.time() - cached[0] < 300:
+        search_id = cached[1]
+    else:
+        status, data = slskd_call(base, key, "POST", "searches", {
+            "searchText": term, "searchTimeout": 4000,
+            "responseLimit": 40, "filterResponses": True})
+        if not data or not data.get("id"):
+            return []
+        search_id = data["id"]
+        _soulseek_searches[term] = (time.time(), search_id)
+
+    while True:
+        status, data = slskd_call(base, key, "GET", "searches/%s" % search_id)
+        state = (data or {}).get("state") or ""
+        if "Completed" in state or "Cancelled" in state or time.monotonic() > deadline:
+            break
+        time.sleep(0.4)
+
+    status, data = slskd_call(base, key, "GET", "searches/%s/responses" % search_id)
+    responses = data if isinstance(data, list) else []
+
+    artist_norm = normalize(artist)
+    title_norm = normalize(title)
+    picks = []
+    for response in responses:
+        queue = response.get("queueLength") or 0
+        slot = bool(response.get("hasFreeUploadSlot"))
+        for file in response.get("files") or []:
+            name = file.get("filename") or ""
+            ext = extension(name)
+            if ext not in AUDIO_EXT:
+                continue
+            norm = normalize(name)
+            if title_norm and title_norm not in norm:
+                continue
+            if artist_norm and artist_norm not in norm:
+                continue
+            depth = file.get("bitDepth") or 0
+            rate = file.get("bitRate") or 0
+            if ext == "flac":
+                score = 100 if depth >= 24 else 90
+            elif ext == "alac":
+                score = 85
+            elif ext == "mp3":
+                score = 70 if rate >= 320 else 60 if rate >= 192 else 45
+            elif ext in ("m4a", "aac"):
+                score = 55
+            elif ext == "opus":
+                score = 50
+            else:
+                score = 40
+            picks.append({"score": score, "slot": slot, "queue": queue,
+                          "username": response.get("username") or "",
+                          "filename": name, "size": file.get("size") or 0,
+                          "bitDepth": depth, "bitRate": rate})
+    picks.sort(key=lambda p: (p["score"], p["slot"], -p["queue"]), reverse=True)
+    return picks[:2]
+
+
+def local_path_for(folder, filename):
+    if not folder:
+        return None
+    if filename in _soulseek_paths:
+        return _soulseek_paths[filename]
+    candidate = os.path.join(folder, filename.lstrip("/\\"))
+    if os.path.exists(candidate):
+        _soulseek_paths[filename] = candidate
+        return candidate
+    base = os.path.basename(filename)
+    for root, _, files in os.walk(folder):
+        if base in files:
+            found = os.path.join(root, base)
+            _soulseek_paths[filename] = found
+            return found
+    return None
+
+
+def soulseek_progress(base, key, folder, pending, track_id):
+    status, data = slskd_call(
+        base, key, "GET",
+        "transfers/downloads/" + urllib.parse.quote(pending["username"], safe=""))
+    files = []
+    for directory in (data or {}).get("directories") or []:
+        files.extend(directory.get("files") or [])
+    target = next((f for f in files if f.get("filename") == pending["filename"]), None)
+    if not target:
+        return []
+
+    state = target.get("state") or ""
+    transferred = target.get("bytesTransferred") or 0
+    total = target.get("size") or pending.get("size") or 1
+
+    if "Succeeded" in state:
+        path = local_path_for(folder, pending["filename"])
+        if not path:
+            return [{"name": "Soulseek",
+                     "title": "descargado, pero slskd_downloads no apunta a la carpeta"}]
+        token = register_local(path)
+        quality = quality_from_text(pending["filename"]) or {}
+        if pending.get("size"):
+            quality["sizeBytes"] = pending["size"]
+        if pending.get("bitDepth"):
+            quality["bitDepth"] = pending["bitDepth"]
+        entry = {
+            "url": "http://127.0.0.1:%d/media/%s.%s"
+                   % (PORT, token, extension(pending["filename"]) or "bin"),
+            "name": "Soulseek",
+            "title": "descargado de Soulseek · " + os.path.basename(pending["filename"]),
+            "behaviorHints": {"filename": pending["filename"]},
+        }
+        if quality:
+            entry["quality"] = {k: v for k, v in quality.items() if v}
+        return [entry]
+
+    if "Errored" in state or "Cancelled" in state:
+        _soulseek_downloads.pop(track_id, None)
+        return [{"name": "Soulseek",
+                 "title": "falló la descarga · vuelve a intentar"}]
+
+    percent = int(100 * transferred / max(total, 1))
+    return [{"name": "Soulseek",
+             "title": "descargando %d%% · %s"
+                      % (percent, os.path.basename(pending["filename"]))}]
+
+
+def soulseek_streams(cfg, artist, title, track_id, deadline):
+    base, key, folder = soulseek_settings(cfg)
+    if not base or not key:
+        return []
+
+    pending = _soulseek_downloads.get(track_id)
+    if pending:
+        return soulseek_progress(base, key, folder, pending, track_id)
+
+    if time.monotonic() > deadline:
+        return []
+    picks = soulseek_candidates(base, key, artist, title, deadline)
+    if not picks:
+        return []
+
+    pick = picks[0]
+    status, data = slskd_call(
+        base, key, "POST",
+        "transfers/downloads/" + urllib.parse.quote(pick["username"], safe=""),
+        [{"filename": pick["filename"], "size": pick["size"]}])
+    if not 200 <= status < 300:
+        return [{"name": "Soulseek",
+                 "title": "slskd rechazó la descarga · revisa la sesión"}]
+
+    _soulseek_downloads[track_id] = pick
+    return [{"name": "Soulseek",
+             "title": "descargando · " + os.path.basename(pick["filename"])}]
+
+
 # ---------- calidad ----------
 
 def quality_from_text(text):
@@ -356,10 +551,21 @@ def quality_from_text(text):
 def register_media(url, filename):
     """Registra la URL de TorBox y devuelve un token para el proxy local."""
     token = hashlib.sha1((url + "|" + filename).encode()).hexdigest()[:20]
-    MEDIA[token] = (url, filename)
+    MEDIA[token] = (url, filename, None)
     if len(MEDIA) > 512:
         MEDIA.clear()
-        MEDIA[token] = (url, filename)
+        MEDIA[token] = (url, filename, None)
+    return token
+
+
+def register_local(path):
+    """Sirve un archivo ya descargado (Soulseek) por el mismo proxy."""
+    filename = os.path.basename(path)
+    token = hashlib.sha1(("file|" + path).encode()).hexdigest()[:20]
+    MEDIA[token] = (None, filename, path)
+    if len(MEDIA) > 512:
+        MEDIA.clear()
+        MEDIA[token] = (None, filename, path)
     return token
 
 
@@ -431,7 +637,8 @@ def resolve_torrent(key, torrent, artist, title, deadline):
     return streams
 
 
-def streams_for(raw_id, key, deadline):
+def streams_for(raw_id, cfg, deadline):
+    key = (cfg.get("torbox_api_key") or ENV_TORBOX or "").strip()
     artist, title = decode_track_id(raw_id)
     if not title:
         return []
@@ -457,17 +664,19 @@ def streams_for(raw_id, key, deadline):
 
     ranked = sorted(plausible, key=lambda r: r["seeders"], reverse=True)[:MAX_TORRENTS]
 
+    # Soulseek y la biblioteca no necesitan TorBox: se juntan antes del hash.
+    streams = library_streams(key, artist, title, deadline)
+    streams.extend(soulseek_streams(cfg, artist, title, raw_id, deadline))
+
     if not key:
         # Sin debrid solo se puede listar el hash, nunca reproducir.
         ranked = [r for r in ranked if artist_norm in normalize(r["name"])] or ranked
-        return [{
+        return streams + [{
             "infoHash": result["infoHash"],
             "name": "TorBox",
             "title": "configura TorBox en el plugin (Ajustes) · " + result["name"][:90],
             "behaviorHints": {"filename": result["name"]},
         } for result in ranked]
-
-    streams = library_streams(key, artist, title, deadline)
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(resolve_torrent, key, torrent, artist, title, deadline)
                    for torrent in ranked]
@@ -493,6 +702,45 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("[indexer] " + fmt % args + "\n")
 
+    def _media_file(self, path, ext):
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return self._json({"error": "archivo ausente"}, 404)
+
+        start, end, status = 0, size - 1, 200
+        match = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        if match:
+            if match.group(1):
+                start = int(match.group(1))
+            if match.group(2):
+                end = min(int(match.group(2)), size - 1)
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.end_headers()
+                return
+            status = 206
+
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", CONTENT_TYPES.get(ext, "application/octet-stream"))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        self.end_headers()
+
+        with open(path, "rb") as handle:
+            handle.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = handle.read(min(65536, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
     def _json(self, payload, status=200):
         body = json.dumps(payload).encode()
         self.send_response(status)
@@ -502,11 +750,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _media(self, token):
-        url, filename = MEDIA.get(token, (None, None))
-        if not url:
+        url, filename, local = MEDIA.get(token, (None, None, None))
+        if not url and not local:
             return self._json({"error": "token desconocido"}, 404)
 
         ext = extension(filename)
+        if local:
+            return self._media_file(local, ext)
+
+        upstream = urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"})
         upstream = urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"})
         range_header = self.headers.get("Range")
         if range_header:
@@ -548,7 +800,18 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.split("/") if p]
         if len(parts) >= 2 and parts[0] == "media":
-            url, filename = MEDIA.get(parts[1].split(".")[0], (None, None))
+            url, filename, local = MEDIA.get(parts[1].split(".")[0], (None, None, None))
+            if local:
+                try:
+                    size = os.path.getsize(local)
+                except OSError:
+                    return self._json({"error": "archivo ausente"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", CONTENT_TYPES.get(extension(filename), "application/octet-stream"))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                return
             if not url:
                 return self._json({"error": "token desconocido"}, 404)
             ext = extension(filename)
@@ -583,7 +846,7 @@ class Handler(BaseHTTPRequestHandler):
             raw_id = parts[2].removesuffix(".json")
             deadline = time.monotonic() + BUDGET_SECONDS
             try:
-                streams = streams_for(raw_id, torbox_key(self.headers), deadline)
+                streams = streams_for(raw_id, plugin_config(self.headers), deadline)
             except Exception as error:
                 sys.stderr.write("[indexer] error: %s\n" % error)
                 streams = []
@@ -594,5 +857,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     backend = "torznab" if TORZNAB_URL and TORZNAB_KEY else "torrents-csv"
-    print(f"plugin indexer en http://127.0.0.1:{PORT}/manifest.json (backend: {backend})")
+    soulseek = "on" if (os.environ.get("SLKSD_URL") and os.environ.get("SLKSD_API_KEY")) else "off"
+    print(f"plugin indexer en http://127.0.0.1:{PORT}/manifest.json "
+          f"(torrents: {backend}, soulseek: {soulseek})")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
