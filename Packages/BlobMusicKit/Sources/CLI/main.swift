@@ -55,9 +55,7 @@ case "resolve":
         let url = URL(string: arguments[arguments.index(arguments.startIndex, offsetBy: 1)]),
         let trackId = arguments.dropFirst(2).first else { usage() }
 
-  // El plugin recibe su configuración (clave de debrid incluida) en cada
-  // petición; el CLI lee el mismo almacén que Ajustes.
-  let client = HTTPPluginClient(config: PluginConfigStore())
+  let client = HTTPPluginClient()
   let installed = try await PluginInstaller(client: client).install(from: url)
   var registry = PluginRegistry()
   registry.install(installed.manifest, base: installed.base)

@@ -17,6 +17,7 @@ Config (Ajustes → Plugins):
 """
 import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -44,14 +45,7 @@ MANIFEST = {
     "resources": ["stream"],
     "types": ["track"],
     "idPrefixes": ["lastfm:"],
-    "config": [
-        {"key": "slskd_url", "label": "slskd URL", "secret": False,
-         "required": True, "placeholder": "http://127.0.0.1:5030"},
-        {"key": "slskd_api_key", "label": "slskd API key", "secret": True,
-         "required": True, "placeholder": "slskd → Ajustes → Web/API"},
-        {"key": "slskd_downloads", "label": "Carpeta de descargas",
-         "secret": False, "required": True, "placeholder": "/ruta/a/slskd/downloads"},
-    ],
+    "configUrl": "/",
 }
 
 _searches = {}
@@ -79,22 +73,76 @@ def load_dotenv():
 load_dotenv()
 
 
-def plugin_config(headers):
-    raw = headers.get("X-Blob-Config")
-    if not raw:
-        return {}
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+
+# key, etiqueta, secreto, ayuda, variable de entorno de respaldo
+FIELDS = [
+    ("slskd_url", "slskd URL", False, "http://127.0.0.1:5030", "SLKSD_URL"),
+    ("slskd_api_key", "slskd API key", True, "slskd → Ajustes → Web/API",
+     "SLKSD_API_KEY"),
+    ("slskd_downloads", "Carpeta de descargas", False,
+     "/ruta/a/slskd/downloads", "SLKSD_DOWNLOADS"),
+]
+
+
+def read_config():
     try:
-        return json.loads(base64.b64decode(raw + "===").decode()) or {}
+        with open(CONFIG_PATH, encoding="utf-8") as handle:
+            return json.load(handle) or {}
     except Exception:
         return {}
 
 
-def settings(headers):
-    cfg = plugin_config(headers)
-    base = (cfg.get("slskd_url") or os.environ.get("SLKSD_URL") or "").strip().rstrip("/")
-    key = (cfg.get("slskd_api_key") or os.environ.get("SLKSD_API_KEY") or "").strip()
-    folder = (cfg.get("slskd_downloads") or os.environ.get("SLKSD_DOWNLOADS") or "").strip()
-    return base, key, folder
+def write_config(values):
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(values, handle, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def setting(key, env):
+    return (read_config().get(key) or os.environ.get(env) or "").strip()
+
+
+def config_page():
+    values = read_config()
+    rows = []
+    for key, label, secret, hint, env in FIELDS:
+        current = values.get(key) or os.environ.get(env) or ""
+        kind = "password" if secret else "text"
+        rows.append(
+            '<label>%s<input name="%s" type="%s" value="%s" placeholder="%s"'
+            ' autocomplete="off" spellcheck="false"></label>'
+            % (html.escape(label), key, kind, html.escape(current), html.escape(hint)))
+    return """<!doctype html><html lang="es"><head><meta charset="utf-8">
+<title>Soulseek</title>
+<style>
+ body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;
+      background:#0f1618;color:#e6f0ee;display:grid;place-items:center;min-height:100vh}
+ form{width:min(520px,92vw);background:#16212466;border:1px solid #2b3a3d;border-radius:14px;padding:22px}
+ h1{font-size:16px;margin:0 0 2px} p{color:#8fa6a2;margin:0 0 16px;font-size:12px}
+ label{display:block;font-size:12px;color:#b7c9c5;margin-bottom:14px}
+ input{width:100%%;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid #2b3a3d;
+       background:#0f1618;color:#e6f0ee;font:inherit;box-sizing:border-box}
+ button{padding:8px 14px;border-radius:8px;border:0;background:#2fbf9f;color:#06110e;
+        font-weight:600;cursor:pointer}
+ small{display:block;color:#6f8582;margin-top:10px;font-size:11px}
+</style></head><body><form method="post" action="/config">
+<h1>Soulseek</h1>
+<p>Conexión con tu daemon slskd. Se guarda en config.json, junto al plugin.</p>
+%s
+<button type="submit">Guardar</button>
+<small>Dejar un campo vacío lo borra. La carpeta debe ser la del host.</small>
+</form></body></html>""" % "\n".join(rows)
+
+
+def settings():
+    return (
+        setting("slskd_url", "SLKSD_URL").rstrip("/"),
+        setting("slskd_api_key", "SLKSD_API_KEY"),
+        setting("slskd_downloads", "SLKSD_DOWNLOADS"),
+    )
 
 
 def decode_track_id(raw):
@@ -287,11 +335,11 @@ def progress(base, key, folder, pending, track_id):
                       % (percent, os.path.basename(pending["filename"]))}]
 
 
-def streams_for(raw_id, headers):
-    base, key, folder = settings(headers)
+def streams_for(raw_id):
+    base, key, folder = settings()
     if not base or not key:
         return [{"name": "Soulseek",
-                 "title": "configura slskd en Ajustes → Plugins → Soulseek"}]
+                 "title": "configura slskd en la página del plugin"}]
 
     artist, title = decode_track_id(raw_id)
     if not title:
@@ -394,9 +442,38 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json({"error": "not found"}, 404)
 
+    def _html(self, page, status=200):
+        body = page.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if urlparse(self.path).path == "/config":
+            length = int(self.headers.get("Content-Length") or 0)
+            form = urllib.parse.parse_qs(self.rfile.read(length).decode())
+            values = read_config()
+            for key, _, _, _, _ in FIELDS:
+                value = (form.get(key, [""])[0]).strip()
+                if value:
+                    values[key] = value
+                else:
+                    values.pop(key, None)
+            write_config(values)
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
+        self._json({"error": "not found"}, 404)
+
     def do_GET(self):
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.split("/") if p]
+
+        if path in ("/", "/index.html"):
+            return self._html(config_page())
 
         if len(parts) >= 2 and parts[0] == "media":
             return self._media(parts[1].split(".")[0])
@@ -407,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) >= 3 and parts[0] == "stream":
             raw_id = parts[2].removesuffix(".json")
             try:
-                streams = streams_for(raw_id, self.headers)
+                streams = streams_for(raw_id)
             except Exception as error:
                 sys.stderr.write("[soulseek] error: %s\n" % error)
                 streams = []
@@ -417,6 +494,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    state = "configurado" if os.environ.get("SLKSD_URL") else "sin SLKSD_URL"
+    base, _, _ = settings()
+    state = "configurado" if base else "sin slskd_url"
     print(f"plugin soulseek en http://127.0.0.1:{PORT}/manifest.json ({state})")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

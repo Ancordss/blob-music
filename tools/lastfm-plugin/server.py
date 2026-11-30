@@ -3,11 +3,13 @@
 
 Solo metadatos: charts, búsqueda de pistas y detalle. No devuelve audio —
 de eso se encarga el plugin indexer, que resuelve torrents con el debrid del
-usuario. La API key se configura desde Ajustes (llega en X-Blob-Config).
+usuario. La API key se escribe en su propia página (`/`) y queda en
+`config.json` junto a este archivo; la app no guarda credenciales.
 
     python3 tools/lastfm-plugin/server.py [puerto]
 """
 import base64
+import html
 import json
 import os
 import sys
@@ -38,8 +40,66 @@ def load_dotenv():
 
 load_dotenv()
 
-ENV_KEY = os.environ.get("LASTFM_API_KEY", "")
 PLACEHOLDER = "2a96cbd8b46e442fc41c2b86b821562f"
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+
+# key, etiqueta, secreto, ayuda, variable de entorno de respaldo
+FIELDS = [
+    ("lastfm_api_key", "Last.fm API key", True,
+     "https://www.last.fm/api/account/create", "LASTFM_API_KEY"),
+]
+
+
+def read_config():
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as handle:
+            return json.load(handle) or {}
+    except Exception:
+        return {}
+
+
+def write_config(values):
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(values, handle, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def setting(key, env):
+    return (read_config().get(key) or os.environ.get(env) or "").strip()
+
+
+def config_page():
+    values = read_config()
+    rows = []
+    for key, label, secret, hint, env in FIELDS:
+        current = values.get(key) or os.environ.get(env) or ""
+        kind = "password" if secret else "text"
+        rows.append(
+            '<label>%s<input name="%s" type="%s" value="%s" placeholder="%s"'
+            ' autocomplete="off" spellcheck="false"></label>'
+            % (html.escape(label), key, kind, html.escape(current), html.escape(hint)))
+    return """<!doctype html><html lang="es"><head><meta charset="utf-8">
+<title>Catálogo Last.fm</title>
+<style>
+ body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;
+      background:#0f1618;color:#e6f0ee;display:grid;place-items:center;min-height:100vh}
+ form{width:min(520px,92vw);background:#16212466;border:1px solid #2b3a3d;border-radius:14px;padding:22px}
+ h1{font-size:16px;margin:0 0 2px} p{color:#8fa6a2;margin:0 0 16px;font-size:12px}
+ label{display:block;font-size:12px;color:#b7c9c5;margin-bottom:14px}
+ input{width:100%%;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid #2b3a3d;
+       background:#0f1618;color:#e6f0ee;font:inherit;box-sizing:border-box}
+ button{padding:8px 14px;border-radius:8px;border:0;background:#2fbf9f;color:#06110e;
+        font-weight:600;cursor:pointer}
+ small{display:block;color:#6f8582;margin-top:10px;font-size:11px}
+</style></head><body><form method="post" action="/config">
+<h1>Catálogo Last.fm</h1>
+<p>Credenciales de este plugin. Se guardan en config.json, junto al plugin.</p>
+%s
+<button type="submit">Guardar</button>
+<small>Dejar un campo vacío lo borra.</small>
+</form></body></html>""" % "\n".join(rows)
 
 MANIFEST = {
     "id": "org.blobmusic.lastfm",
@@ -54,27 +114,14 @@ MANIFEST = {
          "extra": [{"name": "search", "isRequired": True}]},
     ],
     "idPrefixes": ["lastfm:"],
-    "config": [
-        {"key": "lastfm_api_key", "label": "Last.fm API key", "secret": True,
-         "required": True, "placeholder": "https://www.last.fm/api/account/create"},
-    ],
+    "configUrl": "/",
 }
 
 _cache = {}
 
 
-def config_key(headers):
-    """La app manda la config del plugin en base64; el env sirve para curl."""
-    raw = headers.get("X-Blob-Config")
-    if raw:
-        try:
-            payload = json.loads(base64.b64decode(raw + "===").decode())
-            key = (payload or {}).get("lastfm_api_key") or ""
-            if key:
-                return key.strip()
-        except Exception:
-            pass
-    return ENV_KEY
+def config_key():
+    return setting("lastfm_api_key", "LASTFM_API_KEY")
 
 
 def api(key, method, **params):
@@ -170,10 +217,39 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _html(self, page, status=200):
+        body = page.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if urlparse(self.path).path == "/config":
+            length = int(self.headers.get("Content-Length") or 0)
+            form = urllib.parse.parse_qs(self.rfile.read(length).decode())
+            values = read_config()
+            for key, _, _, _, _ in FIELDS:
+                value = (form.get(key, [""])[0]).strip()
+                if value:
+                    values[key] = value
+                else:
+                    values.pop(key, None)
+            write_config(values)
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
+        self._json({"error": "not found"}, 404)
+
     def do_GET(self):
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.split("/") if p]
-        key = config_key(self.headers)
+        key = config_key()
+
+        if path in ("/", "/index.html"):
+            return self._html(config_page())
 
         if path == "/manifest.json":
             return self._json(MANIFEST)

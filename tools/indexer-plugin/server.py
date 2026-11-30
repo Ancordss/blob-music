@@ -19,6 +19,7 @@ Backend de búsqueda:
 """
 import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -34,8 +35,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8791
-TORZNAB_URL = os.environ.get("TORZNAB_URL", "").rstrip("/")
-TORZNAB_KEY = os.environ.get("TORZNAB_APIKEY", "")
 
 def load_dotenv():
     """Lee el .env del repo para que los plugins arranquen ya configurados."""
@@ -56,23 +55,28 @@ def load_dotenv():
 
 load_dotenv()
 
-ENV_TORBOX = os.environ.get("TORBOX_API_KEY", "")
 MAX_TORRENTS = int(os.environ.get("INDEXER_MAX_TORRENTS", "6"))
 BUDGET_SECONDS = float(os.environ.get("INDEXER_BUDGET", "12"))
 AUDIO_EXT = {"flac", "alac", "m4a", "mp3", "wav", "aiff", "aif", "opus", "ogg"}
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+
+# key, etiqueta, secreto, ayuda, variable de entorno de respaldo
+FIELDS = [
+    ("torbox_api_key", "TorBox API key", True, "torbox.app/settings", "TORBOX_API_KEY"),
+    ("torznab_url", "Prowlarr / Jackett URL", False,
+     "http://127.0.0.1:9696", "TORZNAB_URL"),
+    ("torznab_apikey", "Prowlarr / Jackett API key", True, "", "TORZNAB_APIKEY"),
+]
 
 MANIFEST = {
     "id": "org.blobmusic.indexer",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "name": "Indexer de audio",
     "description": "Busca la pista en torrents y la entrega resuelta con tu debrid",
     "resources": ["stream"],
     "types": ["track"],
     "idPrefixes": ["lastfm:"],
-    "config": [
-        {"key": "torbox_api_key", "label": "TorBox API key", "secret": True,
-         "required": True, "placeholder": "torbox.app/settings"},
-    ],
+    "configUrl": "/",
 }
 
 _cache = {}
@@ -87,18 +91,65 @@ CONTENT_TYPES = {
 
 # ---------- config ----------
 
-def plugin_config(headers):
-    raw = headers.get("X-Blob-Config")
-    if not raw:
-        return {}
+def read_config():
     try:
-        return json.loads(base64.b64decode(raw + "===").decode()) or {}
+        with open(CONFIG_PATH, encoding="utf-8") as handle:
+            return json.load(handle) or {}
     except Exception:
         return {}
 
 
-def torbox_key(headers):
-    return (plugin_config(headers).get("torbox_api_key") or ENV_TORBOX or "").strip()
+def write_config(values):
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(values, handle, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def setting(key, env):
+    return (read_config().get(key) or os.environ.get(env) or "").strip()
+
+
+def torbox_key():
+    return setting("torbox_api_key", "TORBOX_API_KEY")
+
+
+def torznab():
+    return setting("torznab_url", "TORZNAB_URL").rstrip("/"), \
+        setting("torznab_apikey", "TORZNAB_APIKEY")
+
+
+def config_page():
+    values = read_config()
+    rows = []
+    for key, label, secret, hint, env in FIELDS:
+        current = values.get(key) or os.environ.get(env) or ""
+        kind = "password" if secret else "text"
+        rows.append(
+            '<label>%s<input name="%s" type="%s" value="%s" placeholder="%s"'
+            ' autocomplete="off" spellcheck="false"></label>'
+            % (html.escape(label), key, kind, html.escape(current), html.escape(hint)))
+    return """<!doctype html><html lang="es"><head><meta charset="utf-8">
+<title>Indexer de audio</title>
+<style>
+ body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;
+      background:#0f1618;color:#e6f0ee;display:grid;place-items:center;min-height:100vh}
+ form{width:min(520px,92vw);background:#16212466;border:1px solid #2b3a3d;border-radius:14px;padding:22px}
+ h1{font-size:16px;margin:0 0 2px} p{color:#8fa6a2;margin:0 0 16px;font-size:12px}
+ label{display:block;font-size:12px;color:#b7c9c5;margin-bottom:14px}
+ input{width:100%%;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid #2b3a3d;
+       background:#0f1618;color:#e6f0ee;font:inherit;box-sizing:border-box}
+ button{padding:8px 14px;border-radius:8px;border:0;background:#2fbf9f;color:#06110e;
+        font-weight:600;cursor:pointer}
+ small{display:block;color:#6f8582;margin-top:10px;font-size:11px}
+</style></head><body><form method="post" action="/config">
+<h1>Indexer de audio</h1>
+<p>Se guarda en config.json, junto al plugin. La app no ve estos valores.</p>
+%s
+<button type="submit">Guardar</button>
+<small>Dejar un campo vacío lo borra. Sin Torznab se usa torrents-csv.</small>
+</form></body></html>""" % "\n".join(rows)
 
 
 # ---------- ids ----------
@@ -149,8 +200,9 @@ def search_torrents_csv(query):
 
 
 def search_torznab(query):
-    url = "%s/api?%s" % (TORZNAB_URL, urllib.parse.urlencode(
-        {"t": "search", "q": query, "apikey": TORZNAB_KEY, "limit": 25}))
+    base, key = torznab()
+    url = "%s/api?%s" % (base, urllib.parse.urlencode(
+        {"t": "search", "q": query, "apikey": key, "limit": 25}))
     request = urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"})
     with urllib.request.urlopen(request, timeout=12) as response:
         root = ET.fromstring(response.read())
@@ -184,7 +236,8 @@ def search_torznab(query):
 
 
 def search(query):
-    if TORZNAB_URL and TORZNAB_KEY:
+    base, key = torznab()
+    if base and key:
         try:
             return search_torznab(query)
         except Exception as error:
@@ -568,9 +621,38 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "no se pudo abrir"}, 502)
         self._json({"error": "not found"}, 404)
 
+    def _html(self, page, status=200):
+        body = page.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if urlparse(self.path).path == "/config":
+            length = int(self.headers.get("Content-Length") or 0)
+            form = urllib.parse.parse_qs(self.rfile.read(length).decode())
+            values = read_config()
+            for key, _, _, _, _ in FIELDS:
+                value = (form.get(key, [""])[0]).strip()
+                if value:
+                    values[key] = value
+                else:
+                    values.pop(key, None)
+            write_config(values)
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
+        self._json({"error": "not found"}, 404)
+
     def do_GET(self):
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.split("/") if p]
+
+        if path in ("/", "/index.html"):
+            return self._html(config_page())
 
         if len(parts) >= 2 and parts[0] == "media":
             return self._media(parts[1].split(".")[0])
@@ -582,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
             raw_id = parts[2].removesuffix(".json")
             deadline = time.monotonic() + BUDGET_SECONDS
             try:
-                streams = streams_for(raw_id, torbox_key(self.headers), deadline)
+                streams = streams_for(raw_id, torbox_key(), deadline)
             except Exception as error:
                 sys.stderr.write("[indexer] error: %s\n" % error)
                 streams = []
@@ -592,6 +674,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    backend = "torznab" if TORZNAB_URL and TORZNAB_KEY else "torrents-csv"
+    base, key = torznab()
+    backend = "torznab" if base and key else "torrents-csv"
     print(f"plugin indexer en http://127.0.0.1:{PORT}/manifest.json (backend: {backend})")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

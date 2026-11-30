@@ -9,10 +9,8 @@ public enum PluginError: Error, Equatable, Sendable {
 
 /// A quién se le habla en una petición: la base HTTP y el `id` del Manifest.
 ///
-/// El `id` hace falta porque cada Plugin puede tener su propia configuración
-/// (`X-Blob-Config`) y el cliente solo recibe URLs. Al instalar, el id todavía
-/// no se conoce, así que la petición del Manifest viaja con `init(discovering:)`
-/// y sin configuración que adjuntar.
+/// El `id` identifica al Plugin dentro del registro; las credenciales viven en
+/// el propio Plugin, así que la app solo necesita su URL base.
 public struct PluginTarget: Hashable, Sendable {
   public let id: String
   public let base: URL

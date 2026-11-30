@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import SwiftUI
 import Core
 import Playback
@@ -133,7 +134,6 @@ final class AppModel: ObservableObject {
   @Published var audioOutputDescription = "—"
 
   let player = StreamPlayer()
-  let config = PluginConfigStore()
 
   private var registry = PluginRegistry()
   private let client: HTTPPluginClient
@@ -170,7 +170,7 @@ final class AppModel: ObservableObject {
     disabledIds = Set(UserDefaults.standard.stringArray(forKey: Self.disabledKey) ?? [])
     theme = Theme(rawValue: UserDefaults.standard.string(forKey: Self.themeKey) ?? "")
       ?? .system
-    client = HTTPPluginClient(config: config)
+    client = HTTPPluginClient()
   }
 
   func bootstrap() async {
@@ -216,7 +216,6 @@ final class AppModel: ObservableObject {
     }
     disabledIds.remove(id)
     persistDisabled()
-    config.removeAll(forPluginId: id)
     registry.remove(id)
     plugins = registry.all
     await reloadPlugins()
@@ -267,22 +266,12 @@ final class AppModel: ObservableObject {
 
   // MARK: - configuración de plugins
 
-  func configValues(for pluginId: String) -> [String: String] {
-    config.values(forPluginId: pluginId)
-  }
-
-  /// Guarda solo lo que el plugin declaró y solo valores no vacíos: dejar un
-  /// campo en blanco no borra una clave ya guardada (para eso está "Borrar").
-  func saveConfig(_ drafts: [String: String], for plugin: InstalledPlugin) {
-    for field in plugin.manifest.config ?? [] {
-      let value = drafts[field.key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      guard !value.isEmpty else { continue }
-      config.set(value, for: field.key, pluginId: plugin.id)
-    }
-  }
-
-  func clearConfig(for plugin: InstalledPlugin) {
-    config.removeAll(forPluginId: plugin.id)
+  /// Abre la página de configuración del propio plugin. La app no guarda
+  /// credenciales ni preferencias: cada plugin las administra y las persiste.
+  func openConfig(for plugin: InstalledPlugin) {
+    let raw = plugin.manifest.configUrl ?? "/"
+    let url = URL(string: raw, relativeTo: plugin.base) ?? plugin.base
+    NSWorkspace.shared.open(url)
   }
 
   // MARK: - fuentes

@@ -5,3 +5,6 @@ DerivedData/
 .env
 .env.*
 !.env.example
+
+# Configuración de cada plugin (credenciales) — la app no las guarda
+tools/*/config.json

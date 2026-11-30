@@ -123,29 +123,11 @@ private struct PluginsSettings: View {
   }
 }
 
-/// Borrador del formulario de un plugin. Es `ObservableObject` y no `@State`
-/// porque este toolchain (Command Line Tools) no trae el plugin de macros de
-/// SwiftUI; el resto de la app usa la misma estrategia.
-private final class ConfigDraft: ObservableObject {
-  @Published var values: [String: String] = [:]
-  @Published var storedKeys: Set<String> = []
-  @Published var saved = false
-
-  func load(plugin: InstalledPlugin, store: PluginConfigStore) {
-    storedKeys = Set((plugin.manifest.config ?? []).map(\.key).filter {
-      store.value($0, forPluginId: plugin.id) != nil
-    })
-  }
-}
-
-/// Un plugin con su interruptor, su origen y el formulario que genera el
-/// bloque `config` de su manifiesto.
+/// Un plugin con su interruptor, su origen y el enlace a su propia página de
+/// configuración. La app no guarda credenciales: cada plugin las administra.
 private struct PluginSettingsCard: View {
   @EnvironmentObject private var model: AppModel
-  @StateObject private var draft = ConfigDraft()
   let plugin: InstalledPlugin
-
-  private var fields: [ConfigField] { plugin.manifest.config ?? [] }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -178,73 +160,20 @@ private struct PluginSettingsCard: View {
 
       Divider().opacity(0.5)
 
-      if fields.isEmpty {
-        Text("Este plugin no pide configuración.")
-          .font(.system(size: 11)).foregroundStyle(.tertiary)
-      } else {
-        VStack(alignment: .leading, spacing: 10) {
-          ForEach(fields) { field in
-            fieldRow(field)
-          }
-          HStack(spacing: 12) {
-            Button("Guardar") {
-              model.saveConfig(draft.values, for: plugin)
-              draft.values = [:]
-              draft.load(plugin: plugin, store: model.config)
-              draft.saved = true
-            }
-            .disabled(draft.values.isEmpty)
-            Button("Borrar todo") {
-              model.clearConfig(for: plugin)
-              draft.values = [:]
-              draft.load(plugin: plugin, store: model.config)
-              draft.saved = false
-            }
-            .disabled(draft.storedKeys.isEmpty)
-            if draft.saved {
-              Text("Guardado").font(.system(size: 10)).foregroundStyle(.green)
-            }
-            Spacer()
-          }
+      HStack(spacing: 12) {
+        Button {
+          model.openConfig(for: plugin)
+        } label: {
+          Label("Configurar en el plugin", systemImage: "gearshape")
+            .font(.system(size: 11.5))
         }
+        Text(plugin.manifest.configUrl ?? "/")
+          .font(.system(size: 10, design: .monospaced))
+          .foregroundStyle(.tertiary)
+        Spacer()
       }
     }
     .card()
-    .onAppear { draft.load(plugin: plugin, store: model.config) }
-  }
-
-  private func fieldRow(_ field: ConfigField) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      HStack(spacing: 4) {
-        Text(field.label).font(.system(size: 11))
-        if field.required == true {
-          Text("obligatorio · o en .env").font(.system(size: 8.5))
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .background(.orange.opacity(0.14), in: Capsule())
-        }
-        if draft.storedKeys.contains(field.key) {
-          Label("guardado", systemImage: "checkmark.circle.fill")
-            .font(.system(size: 8.5))
-            .foregroundStyle(.green)
-        }
-        Spacer()
-      }
-      Group {
-        if field.secret == true {
-          SecureField(field.placeholder ?? "valor", text: binding(field.key))
-        } else {
-          TextField(field.placeholder ?? "valor", text: binding(field.key))
-        }
-      }
-      .textFieldStyle(.roundedBorder)
-      .frame(maxWidth: 420)
-    }
-  }
-
-  private func binding(_ key: String) -> Binding<String> {
-    Binding(get: { draft.values[key] ?? "" },
-            set: { draft.values[key] = $0; draft.saved = false })
   }
 }
 
@@ -273,7 +202,7 @@ private struct AboutSettings: View {
       }
 
       SettingsSectionCard(title: "Configuración") {
-        Text("Los valores de configuración de cada plugin se guardan por plugin y se envían en la cabecera X-Blob-Config de cada petición. Las claves marcadas como secretas se muestran siempre enmascaradas.")
+        Text("Cada plugin tiene su propia página de configuración y guarda sus credenciales. La app solo importa y borra plugins: no guarda claves ni ajustes de ninguno.")
           .font(.system(size: 11.5)).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
