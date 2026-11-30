@@ -102,7 +102,5 @@ private struct Rail: View {
     }
     .padding(.top, 34)
     .frame(width: Metrics.railWidth)
-    .background(.ultraThinMaterial)
-    .overlay(alignment: .trailing) { Divider() }
   }
 }
