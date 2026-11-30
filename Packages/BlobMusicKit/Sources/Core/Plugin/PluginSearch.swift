@@ -138,6 +138,44 @@ public struct PluginSearch: Sendable {
     return GroupedResult(groups: groups, failures: Array(Set(failures)).sorted())
   }
 
+  /// Búsqueda en todos los tipos (pistas, álbumes, artistas): cada catálogo
+  /// que declara `search`. El orden por plugin se conserva.
+  public func searchAll(query: String) async -> GroupedResult {
+    let present = Set(registry.enabled.flatMap { plugin in
+      plugin.manifest.catalogs.compactMap { catalog -> String? in
+        guard (catalog.extra ?? []).contains(where: { $0.name == "search" }) else { return nil }
+        return catalog.type
+      }
+    })
+    let order = ["track", "album", "artist"]
+    let types = order.filter { present.contains($0) } + present.subtracting(order).sorted()
+
+    var collected: [String: [PluginItems.Item]] = [:]
+    var failures: [String] = []
+    let search = self
+
+    await withTaskGroup(of: GroupedResult.self) { group in
+      for type in types {
+        group.addTask { await search.searchGrouped(type: type, query: query) }
+      }
+      for await result in group {
+        failures.append(contentsOf: result.failures)
+        for pluginGroup in result.groups {
+          collected[pluginGroup.pluginId, default: []].append(contentsOf: pluginGroup.items)
+        }
+      }
+    }
+
+    let groups = registry.enabled.compactMap { plugin -> PluginGroup? in
+      guard let items = collected[plugin.id], !items.isEmpty else { return nil }
+      // artist.search devuelve "Radiohead" y "radiohead": se colapsan.
+      var seen = Set<String>()
+      let unique = items.filter { seen.insert($0.type + "|" + $0.name.lowercased()).inserted }
+      return PluginGroup(pluginId: plugin.id, pluginName: plugin.manifest.name, items: unique)
+    }
+    return GroupedResult(groups: groups, failures: Array(Set(failures)).sorted())
+  }
+
   /// Lista plana de todos los resultados; para quien no necesita el origen.
   public func search(type: String, query: String) async -> CatalogResult {
     let grouped = await searchGrouped(type: type, query: query)

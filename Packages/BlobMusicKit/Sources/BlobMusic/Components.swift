@@ -131,3 +131,38 @@ struct GlobalSearchField: View {
     }
   }
 }
+
+/// Panel de cristal que hereda el degradado de la portada: el fondo de la app
+/// se intuye a través del material y el tinte continúa dentro de la hoja.
+struct GlassPanel: ViewModifier {
+  let base: Color
+  let tint: Color
+  var corner: CGFloat = 22
+
+  func body(content: Content) -> some View {
+    content
+      .background {
+        ZStack {
+          RoundedRectangle(cornerRadius: corner).fill(.ultraThinMaterial)
+          LinearGradient(colors: [base.opacity(0.55), tint.opacity(0.16), .black.opacity(0.38)],
+                         startPoint: .topLeading, endPoint: .bottomTrailing)
+          RadialGradient(colors: [tint.opacity(0.20), .clear],
+                         center: UnitPoint(x: 0.85, y: 0.02),
+                         startRadius: 10, endRadius: 560)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: corner))
+      }
+      .clipShape(RoundedRectangle(cornerRadius: corner))
+      .overlay {
+        RoundedRectangle(cornerRadius: corner).strokeBorder(.white.opacity(0.14))
+      }
+      .shadow(color: .black.opacity(0.42), radius: 34, y: 14)
+      .animation(.easeInOut(duration: 0.5), value: base)
+  }
+}
+
+extension View {
+  func glassPanel(base: Color, tint: Color, corner: CGFloat = 22) -> some View {
+    modifier(GlassPanel(base: base, tint: tint, corner: corner))
+  }
+}

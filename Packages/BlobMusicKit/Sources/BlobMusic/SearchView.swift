@@ -39,7 +39,7 @@ struct SearchView: View {
               Spacer()
             }
             ForEach(group.items) { item in
-              TrackRow(item: item, pluginId: group.pluginId)
+              MediaRow(item: item, pluginId: group.pluginId)
               Divider().opacity(0.4)
             }
           }

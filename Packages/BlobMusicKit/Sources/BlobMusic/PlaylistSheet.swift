@@ -9,7 +9,7 @@ struct PlaylistSheet: View {
   var body: some View {
     if let id = model.playlistDetail, let playlist = model.playlist(id) {
       ZStack(alignment: .bottom) {
-        Color.black.opacity(0.35).ignoresSafeArea()
+        Color.black.opacity(0.22).ignoresSafeArea()
           .onTapGesture { model.playlistDetail = nil }
 
         VStack(alignment: .leading, spacing: 12) {
@@ -52,8 +52,7 @@ struct PlaylistSheet: View {
         }
         .padding(18)
         .frame(maxWidth: 720)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.16)))
+        .glassPanel(base: model.backdropBase, tint: model.currentTint)
         .padding(20)
       }
     }

@@ -8,7 +8,7 @@ struct AddToPlaylistSheet: View {
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      Color.black.opacity(0.3).ignoresSafeArea()
+      Color.black.opacity(0.22).ignoresSafeArea()
         .onTapGesture { model.showAddToPlaylist = false }
 
       VStack(alignment: .leading, spacing: 10) {
@@ -54,8 +54,7 @@ struct AddToPlaylistSheet: View {
       }
       .padding(18)
       .frame(maxWidth: 520)
-      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-      .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.16)))
+      .glassPanel(base: model.backdropBase, tint: model.currentTint)
       .padding(20)
     }
   }

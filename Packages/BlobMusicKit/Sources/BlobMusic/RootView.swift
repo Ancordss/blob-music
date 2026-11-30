@@ -56,6 +56,9 @@ struct RootView: View {
       if model.albumDetail != nil {
         AlbumSheet()
       }
+      if model.artistDetail != nil {
+        ArtistSheet()
+      }
     }
   }
 }

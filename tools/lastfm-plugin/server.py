@@ -116,6 +116,14 @@ MANIFEST = {
         {"type": "track", "id": "search", "name": "Buscar en Last.fm",
          "extra": [{"name": "search", "isRequired": True}]},
         {"type": "album", "id": "top", "name": "Top álbumes"},
+        {"type": "album", "id": "search", "name": "Buscar álbumes",
+         "extra": [{"name": "search", "isRequired": True}]},
+        {"type": "artist", "id": "search", "name": "Buscar artistas",
+         "extra": [{"name": "search", "isRequired": True}]},
+        {"type": "track", "id": "artisttracks", "name": "Pistas del artista",
+         "extra": [{"name": "artist", "isRequired": True}]},
+        {"type": "album", "id": "artistalbums", "name": "Álbumes del artista",
+         "extra": [{"name": "artist", "isRequired": True}]},
         {"type": "track", "id": "albumtracks", "name": "Pistas del álbum",
          "extra": [{"name": "album", "isRequired": True}]},
     ],
@@ -206,12 +214,64 @@ def itunes_art(artist, title):
     return None
 
 
+_meta_cache = {}
+
+
+def deezer_meta(artist, title):
+    """(portada, álbum) en una sola consulta; iTunes solo si Deezer falla."""
+    key = artist.lower() + "|" + title.lower()
+    if key in _meta_cache:
+        return _meta_cache[key]
+    cover = album = None
+    try:
+        url = "https://api.deezer.com/search?" + urllib.parse.urlencode(
+            {"q": 'artist:"%s" track:"%s"' % (artist, title), "limit": 1})
+        with urllib.request.urlopen(
+                urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"}),
+                timeout=4) as response:
+            data = (json.load(response).get("data") or [])
+        if data:
+            info = data[0].get("album") or {}
+            cover = info.get("cover_xl") or info.get("cover_big")
+            album = info.get("title")
+    except Exception:
+        pass
+    if not cover or not album:
+        try:
+            query = urllib.parse.urlencode({"term": "%s %s" % (artist, title),
+                                            "entity": "song", "limit": 3})
+            with urllib.request.urlopen(
+                    urllib.request.Request("https://itunes.apple.com/search?" + query,
+                                           headers={"User-Agent": "blob-music/0.1"}),
+                    timeout=4) as response:
+                results = json.load(response).get("results") or []
+            want_title = normalizeish(title)
+            want_artist = normalizeish(artist)
+            for result in results:
+                got_title = normalizeish(result.get("trackName"))
+                got_artist = normalizeish(result.get("artistName"))
+                if want_title and want_title not in got_title and got_title not in want_title:
+                    continue
+                if want_artist and want_artist not in got_artist and got_artist not in want_artist:
+                    continue
+                raw = result.get("artworkUrl100") or ""
+                cover = cover or (raw.replace("100x100bb", "600x600bb") if raw else None)
+                album = album or result.get("collectionName")
+                break
+        except Exception:
+            pass
+    _meta_cache[key] = (cover, album)
+    if len(_meta_cache) > 2000:
+        _meta_cache.clear()
+    return cover, album
+
+
 def cover_art(artist, title):
     """Deezer primero; iTunes después; si no, el placeholder de iniciales."""
     key = (artist.lower() + "|" + title.lower())
     if key in _art_cache:
         return _art_cache[key]
-    art = deezer_art(artist, title) or itunes_art(artist, title)
+    art = deezer_meta(artist, title)[0]
     _art_cache[key] = art
     global _art_dirty
     _art_dirty += 1
@@ -224,17 +284,19 @@ def cover_art(artist, title):
 
 def with_art(items, budget=1.5):
     """Rellena portadas en paralelo con un presupuesto de tiempo."""
-    missing = [item for item in items if not item.get("poster")]
+    missing = [item for item in items if not item.get("poster") or not item.get("album")]
     if not missing:
         return items
     pool = ThreadPoolExecutor(max_workers=12)
-    futures = {pool.submit(cover_art, item.get("artist") or "", item.get("name") or ""): item
+    futures = {pool.submit(deezer_meta, item.get("artist") or "", item.get("name") or ""): item
                for item in missing}
     try:
         for future in as_completed(futures, timeout=max(budget, 0.1)):
-            art = future.result()
+            art, album = future.result()
             if art:
                 futures[future]["poster"] = art
+            if album:
+                futures[future]["album"] = album
     except Exception:
         pass
     # Sin esperar a los que sigan colgados: se cortan y se devuelve ya.
@@ -293,6 +355,90 @@ def decode_album(raw):
         return artist.strip(), album.strip()
     except Exception:
         return None, None
+
+
+def encode_artist(name):
+    return "lastfm:artist:" + base64.urlsafe_b64encode(name.encode()).decode().rstrip("=")
+
+
+def decode_artist(raw):
+    token = raw.removeprefix("lastfm:artist:")
+    try:
+        return base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode().strip()
+    except Exception:
+        return ""
+
+
+def artist_art(name):
+    key = "artist|" + name.lower()
+    if key in _art_cache:
+        return _art_cache[key]
+    art = None
+    try:
+        url = "https://api.deezer.com/search/artist?" + urllib.parse.urlencode(
+            {"q": name, "limit": 1})
+        with urllib.request.urlopen(
+                urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"}),
+                timeout=4) as response:
+            data = (json.load(response).get("data") or [])
+        if data:
+            art = data[0].get("picture_xl") or data[0].get("picture_big")
+    except Exception:
+        pass
+    _art_cache[key] = art
+    return art
+
+
+def as_artist(name, images=None):
+    return {
+        "id": encode_artist(name),
+        "type": "artist",
+        "name": name,
+        "poster": poster(images) or artist_art(name),
+    }
+
+
+def decorate_album_art(items):
+    def done(item):
+        if not item.get("poster"):
+            art = album_art(item.get("artist") or "", item["name"])
+            if art:
+                item["poster"] = art
+        return item
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        return list(pool.map(done, items))
+
+
+def search_albums(key, term, limit=20):
+    payload = api(key, "album.search", album=term, limit=limit)
+    results = ((payload.get("results") or {}).get("albummatches") or {}).get("album") or []
+    items = [as_album(a.get("artist") or "?", a.get("name") or "?", a.get("image"))
+             for a in results if a.get("name")]
+    return decorate_album_art(items)
+
+
+def search_artists(key, term, limit=12):
+    payload = api(key, "artist.search", artist=term, limit=limit)
+    results = ((payload.get("results") or {}).get("artistmatches") or {}).get("artist") or []
+    return [as_artist(a.get("name"), a.get("image")) for a in results if a.get("name")]
+
+
+def artist_tracks(key, name, limit=12):
+    payload = api(key, "artist.gettoptracks", artist=name, limit=limit)
+    tracks = (payload.get("toptracks") or {}).get("track") or []
+    items = [as_item((t.get("artist") or {}).get("name") or name, t.get("name") or "?")
+             for t in tracks]
+    return with_art(items)
+
+
+def artist_albums(key, name, limit=8):
+    payload = api(key, "artist.gettopalbums", artist=name, limit=limit)
+    albums = (payload.get("topalbums") or {}).get("album") or []
+    items = [as_album((a.get("artist") or {}).get("name") or name,
+                      a.get("name") or "?", a.get("image"))
+             for a in albums if a.get("name")]
+    return decorate_album_art(items)
 
 
 def as_album(artist, album, images=None):
@@ -371,17 +517,7 @@ def top_albums(key, artists_limit=8, per_artist=4):
             albums.extend(chunk)
 
     items = [as_album(artist, name, images) for artist, name, images in albums]
-
-    def decorate(item):
-        if not item.get("poster"):
-            art = album_art(item.get("artist") or "", item["name"])
-            if art:
-                item["poster"] = art
-        return item
-
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        items = list(pool.map(decorate, items))
-    return items
+    return decorate_album_art(items)
 
 
 def album_tracks(key, raw_album):
@@ -511,11 +647,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"metas": [], "error": "configura lastfm_api_key"})
             return self._json({"meta": None})
 
+        if len(parts) >= 3 and parts[0] == "catalog" and parts[1] == "artist":
+            catalog_id = parts[2].removesuffix(".json")
+            extra = parts[3].removesuffix(".json") if len(parts) > 3 else ""
+            try:
+                term = extra.split("=", 1)[1] if "=" in extra else ""
+                if catalog_id == "search" and term.strip():
+                    return self._json({"metas": search_artists(key, term.strip())})
+                return self._json({"metas": []})
+            except Exception as error:
+                sys.stderr.write("[lastfm] artists: %s\n" % error)
+                return self._json({"metas": []})
+
         if len(parts) >= 3 and parts[0] == "catalog" and parts[1] == "album":
             catalog_id = parts[2].removesuffix(".json")
+            extra = parts[3].removesuffix(".json") if len(parts) > 3 else ""
+            value = extra.split("=", 1)[1] if "=" in extra else ""
             try:
                 if catalog_id == "top":
                     return self._json({"metas": top_albums(key)})
+                if catalog_id == "search" and value.strip():
+                    return self._json({"metas": search_albums(key, value.strip())})
+                if catalog_id == "artistalbums" and value.strip():
+                    return self._json({"metas": artist_albums(key, decode_artist(value))})
                 return self._json({"metas": []})
             except Exception as error:
                 sys.stderr.write("[lastfm] albums: %s\n" % error)
@@ -530,6 +684,11 @@ class Handler(BaseHTTPRequestHandler):
                     if not value:
                         return self._json({"metas": []})
                     return self._json({"metas": album_tracks(key, value)})
+                if catalog_id == "artisttracks":
+                    value = extra.split("=", 1)[1] if "=" in extra else ""
+                    if not value:
+                        return self._json({"metas": []})
+                    return self._json({"metas": artist_tracks(key, decode_artist(value))})
                 if catalog_id == "search" or extra.startswith("search="):
                     term = extra.split("=", 1)[1] if "=" in extra else ""
                     if not term.strip():

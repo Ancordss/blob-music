@@ -132,6 +132,13 @@ final class AppModel: ObservableObject {
   @Published var albumTracks: [PluginItems.Item] = []
   @Published var albumLoading = false
 
+  // Artistas
+  @Published var artistDetail: PluginItems.Item?
+  @Published var artistPluginId: String?
+  @Published var artistTracks: [PluginItems.Item] = []
+  @Published var artistAlbums: [PluginItems.Item] = []
+  @Published var artistLoading = false
+
   // Reproductor
   @Published var mode: PlayerMode = .art
   @Published var nowTitle = "Sin reproducción"
@@ -323,6 +330,24 @@ final class AppModel: ObservableObject {
     await open(first, pluginId: albumPluginId)
   }
 
+  func openArtist(_ item: PluginItems.Item, pluginId: String?) async {
+    artistDetail = item
+    artistPluginId = pluginId
+    artistTracks = []
+    artistAlbums = []
+    artistLoading = true
+    defer { artistLoading = false }
+    guard let pluginId, let plugin = registry.all.first(where: { $0.id == pluginId }) else { return }
+    let target = PluginTarget(plugin: plugin)
+
+    async let tracks = try? client.search(from: target, type: "track",
+                                          catalogId: "artisttracks", query: item.id)
+    async let albums = try? client.search(from: target, type: "album",
+                                          catalogId: "artistalbums", query: item.id)
+    artistTracks = (await tracks)?.items ?? []
+    artistAlbums = (await albums)?.items ?? []
+  }
+
   // MARK: - playlists
 
   func playlist(_ id: Playlist.ID) -> Playlist? {
@@ -493,7 +518,7 @@ final class AppModel: ObservableObject {
     }
     searching = true
     let result = await PluginSearch(client: client, registry: registry)
-      .searchGrouped(type: "track", query: trimmed)
+      .searchAll(query: trimmed)
     searchGroups = result.groups
     searchFailures = result.failures
     searching = false

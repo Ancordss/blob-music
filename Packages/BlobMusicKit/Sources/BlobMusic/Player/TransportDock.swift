@@ -38,9 +38,7 @@ struct TransportDock: View {
     }
     .padding(10)
     .frame(maxWidth: .infinity)
-    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.14)))
-    .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+    .glassPanel(base: model.backdropBase, tint: model.currentTint, corner: 20)
     .padding(.bottom, 22)
   }
 }

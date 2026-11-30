@@ -167,8 +167,8 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 6) {
           Text(group.pluginName)
             .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
-          ForEach(group.items.prefix(previewLimit)) { item in
-            TrackRow(item: item, pluginId: group.pluginId)
+          ForEach(previewItems(group.items)) { item in
+            MediaRow(item: item, pluginId: group.pluginId)
           }
         }
       }
@@ -177,6 +177,16 @@ struct DashboardView: View {
       }
     }
     .card()
+  }
+
+  /// Mezcla corta para la portada: pistas, pero también álbumes y artistas.
+  private func previewItems(_ items: [PluginItems.Item]) -> [PluginItems.Item] {
+    var picked: [PluginItems.Item] = []
+    for type in ["track", "album", "artist"] {
+      let limit = type == "track" ? 3 : 2
+      picked += items.filter { $0.type == type }.prefix(limit)
+    }
+    return picked.isEmpty ? Array(items.prefix(previewLimit)) : picked
   }
 
   private var continueListening: some View {
@@ -255,6 +265,52 @@ struct DashboardView: View {
 }
 
 /// Fila compacta de resultados, reutilizada por el dashboard y la búsqueda.
+/// Fila de resultado que cambia según el tipo: pista, álbum o artista.
+struct MediaRow: View {
+  @EnvironmentObject private var model: AppModel
+  let item: PluginItems.Item
+  let pluginId: String
+
+  var body: some View {
+    switch item.type {
+    case "album":
+      Button { Task { await model.openAlbum(item, pluginId: pluginId) } } label: {
+        content(icon: "square.stack")
+      }
+      .buttonStyle(.plain)
+    case "artist":
+      Button { Task { await model.openArtist(item, pluginId: pluginId) } } label: {
+        content(icon: "person")
+      }
+      .buttonStyle(.plain)
+    default:
+      TrackRow(item: item, pluginId: pluginId)
+    }
+  }
+
+  private func content(icon: String) -> some View {
+    HStack(spacing: 10) {
+      CoverImage(url: item.poster.flatMap(URL.init(string:)), size: 36,
+                 cornerRadius: item.type == "artist" ? 18 : 6, seed: item.name)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+        Text(subtitle)
+          .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+      }
+      Spacer(minLength: 0)
+      Image(systemName: icon).font(.system(size: 10)).foregroundStyle(.tertiary)
+    }
+    .padding(.vertical, 4)
+    .contentShape(Rectangle())
+  }
+
+  private var subtitle: String {
+    let parts = [item.artist, item.album].compactMap { $0 }
+    if !parts.isEmpty { return parts.joined(separator: " · ") }
+    return item.type == "artist" ? "Artista" : item.type
+  }
+}
+
 struct TrackRow: View {
   @EnvironmentObject private var model: AppModel
   let item: PluginItems.Item
