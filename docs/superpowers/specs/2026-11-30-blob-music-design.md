@@ -413,12 +413,13 @@ protocol Transport: AnyObject {
 
 ### 7.1 `HALOutput` (bit-perfect)
 
-- `AudioUnit` con `kAudioUnitSubType_HALOutput`, formato del archivo sin conversión.
+- `AudioUnit` con `kAudioUnitSubType_HALOutput`, alimentado por un `PCMRing` que un productor llena desde disco en bloques de 2048 frames.
 - Hog mode: `kAudioDevicePropertyHogMode` con `pid_t(getpid())`.
-- Rate matching: `kAudioDevicePropertyNominalSampleRate` = rate del archivo, antes de instanciar el AU.
-- Si el dispositivo rechaza el rate: se elige el más cercano, `isBitPerfect = false` y evento `resampled(from:to:)`.
+- Rate matching: `kAudioDevicePropertyNominalSampleRate` = rate del archivo, antes de instanciar el AU. **El cambio es asíncrono** (medido: `setNominalSampleRate` devuelve `true` hasta ~500 ms antes de que el dispositivo lo refleje), así que se sondea el rate real antes de decidir el veredicto.
+- Si el dispositivo rechaza el rate: se elige el más cercano, se emite `resampled(from:to:)` y `isBitPerfect = false`.
 - `capabilities`: `seek, rateMatch, hostQueue`. Sin `gapless`: V1 avanza de pista con `.ended`.
-- Gapless: dos `AudioFile` precargados, cola de buffers de 2 tracks con precisión de muestra.
+
+**Medición real (Mac16,8 / macOS 27.2.1, `docs/spikes/hog-mode.md`):** hog mode y 96 kHz son alcanzables, pero el ASBD del dispositivo es **float32**. Un archivo entero 24/96 produce veredicto `.converted` y `isBitPerfect = false`. Consecuencia de producto: `bit-perfect` solo se declara si el veredicto es `.bitPerfect`; en el caso normal la UI dice `hog mode · 96 kHz` y nunca miente. Alcanzar PCM entero exigiría abrir el dispositivo con un ASBD entero (no soportado por estos altavoces) o un DAC externo que lo exponga.
 
 ### 7.2 `EngineOutput` (procesado)
 
@@ -589,7 +590,7 @@ Dirección: **inmersivo con vidrio**. La app abre en el reproductor, no en una t
 ### 11.3 Reglas
 
 - El chip de calidad muestra el tier **medido**; `*` cuando el tier efectivo no es el pedido.
-- La ruta se declara: `bit-perfect` solo si hog mode + rate exacto + sin conversión; si no, `procesado` y el motivo en la hoja.
+- La ruta se declara: `bit-perfect` solo con hog mode + rate exacto + ASBD idéntico; si hay hog mode pero el dispositivo es float, dice `hog mode · <rate>`; si no hay hog mode, `procesado` y el motivo en la hoja.
 - La letra se lee de un `.lrc` junto al audio; si no existe, se dice. Sin servicios externos.
 - Abrir la hoja no cambia la reproducción; *Fijar* escribe un `Override` y actualiza el chip.
 
