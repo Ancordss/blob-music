@@ -19,6 +19,8 @@ catalog-plugin:
 	python3 tools/lastfm-plugin/server.py 8790
 indexer-plugin:
 	python3 tools/indexer-plugin/server.py 8791
+soulseek-plugin:
+	python3 tools/soulseek-plugin/server.py 8792
 
 clean:
 	rm -rf $(PKG)/.build

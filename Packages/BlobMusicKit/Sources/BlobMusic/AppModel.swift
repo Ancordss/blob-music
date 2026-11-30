@@ -161,7 +161,7 @@ final class AppModel: ObservableObject {
   // MARK: - ciclo de vida
 
   init() {
-    let seed = ["http://127.0.0.1:8790", "http://127.0.0.1:8791"]
+    let seed = ["http://127.0.0.1:8790", "http://127.0.0.1:8791", "http://127.0.0.1:8792"]
     let stored = UserDefaults.standard.stringArray(forKey: Self.pluginURLsKey) ?? []
     // Los plugins locales de demos anteriores se descartan; lo que el usuario
     // haya añadido fuera de localhost se conserva.
