@@ -24,21 +24,50 @@ struct CoverStage: View {
     }
   }
 
+  @ViewBuilder
   private func cover(side: CGFloat) -> some View {
-    RoundedRectangle(cornerRadius: 22)
-      .fill(LinearGradient(colors: [model.currentTint, .black.opacity(0.85)],
-                           startPoint: .top, endPoint: .bottom))
-      .overlay(alignment: .bottomLeading) {
-        Text("BLOB-MUSIC")
-          .font(.system(size: 9)).tracking(2.2)
-          .foregroundStyle(.white.opacity(0.55))
-          .padding(16)
+    Group {
+      if let raw = model.selected?.poster, let url = URL(string: raw) {
+        AsyncImage(url: url) { phase in
+          switch phase {
+          case .success(let image):
+            image.resizable().scaledToFill()
+          default:
+            placeholder
+          }
+        }
+      } else {
+        placeholder
       }
-      .overlay {
-        RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.10))
-      }
-      .frame(width: side, height: side)
-      .shadow(color: .black.opacity(0.85), radius: 60, y: 40)
-      .shadow(color: model.currentTint.opacity(0.25), radius: 90)
+    }
+    .frame(width: side, height: side)
+    .clipShape(RoundedRectangle(cornerRadius: 22))
+    .overlay {
+      RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.10))
+    }
+    .shadow(color: .black.opacity(0.85), radius: 60, y: 40)
+    .shadow(color: model.currentTint.opacity(0.25), radius: 90)
+  }
+
+  private var placeholder: some View {
+    ZStack(alignment: .bottomLeading) {
+      LinearGradient(colors: [model.currentTint, .black.opacity(0.85)],
+                     startPoint: .top, endPoint: .bottom)
+      Text(initials)
+        .font(.system(size: 64, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.55))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      Text("BLOB-MUSIC")
+        .font(.system(size: 9)).tracking(2.2)
+        .foregroundStyle(.white.opacity(0.55))
+        .padding(16)
+    }
+  }
+
+  private var initials: String {
+    model.nowTitle.split(separator: " ")
+      .filter { $0.first?.isLetter == true || $0.first?.isNumber == true }
+      .prefix(2)
+      .compactMap { $0.first }.map(String.init).joined().uppercased()
   }
 }

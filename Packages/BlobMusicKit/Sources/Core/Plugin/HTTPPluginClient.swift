@@ -31,6 +31,14 @@ public struct HTTPPluginClient: PluginClient {
                   timeout: streamTimeout)
   }
 
+  public func meta(from target: PluginTarget, type: String,
+                   id: String) async throws -> PluginItems.Item? {
+    struct Envelope: Decodable { let meta: PluginItems.Item? }
+    let envelope = try await get(Envelope.self,
+                                 PluginRequest.meta(target.base, type: type, id: id), target)
+    return envelope.meta
+  }
+
   public func search(from target: PluginTarget, type: String, catalogId: String,
                      query: String) async throws -> PluginItems {
     try await get(PluginItems.self,

@@ -379,6 +379,17 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Pide al plugin el detalle de la pista cuando el catálogo no trajo portada.
+  private func enrichArt(_ item: PluginItems.Item, pluginId: String?) async {
+    guard let pluginId, let plugin = registry.all.first(where: { $0.id == pluginId }) else { return }
+    guard let enriched = try? await client.meta(from: PluginTarget(plugin: plugin),
+                                                type: item.type, id: item.id),
+          enriched.poster != nil else { return }
+    if selected?.id == item.id, selected?.poster == nil {
+      selected = enriched
+    }
+  }
+
   /// La mejor fuente reproducible: primero lo que ya está en disco, luego
   /// calidad, y al final lo que no requiere esperar a un peer.
   static func bestSource(_ candidates: [StreamCandidate]) -> StreamCandidate? {

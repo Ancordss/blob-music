@@ -24,6 +24,10 @@ public final class StubPluginClient: PluginClient, @unchecked Sendable {
     try decode(StreamResponse.self, path: "stream/\(type)/\(id).json", target: target)
   }
 
+  public func meta(from target: PluginTarget, type: String, id: String) async throws -> PluginItems.Item? {
+    nil
+  }
+
   public func search(from target: PluginTarget, type: String, catalogId: String,
                      query: String) async throws -> PluginItems {
     try decode(PluginItems.self, path: "catalog/\(type)/\(catalogId)/search=\(query).json",

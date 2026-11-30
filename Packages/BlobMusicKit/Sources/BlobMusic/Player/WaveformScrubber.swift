@@ -1,40 +1,71 @@
 import SwiftUI
 
+/// Barra de progreso fina, sin barras de onda: una línea que se llena y un
+/// punto que se agranda al pasar o arrastrar. Coherente con el resto (cristal
+/// y tinte por pista).
+/// Estado propio del gesto: este toolchain no trae el macro `@State`, así que
+/// se usa un `ObservableObject` mínimo como en el resto de la app.
+private final class ScrubState: ObservableObject {
+  @Published var dragging = false
+  @Published var hover = false
+  @Published var dragRatio: Double?
+}
+
 struct WaveformScrubber: View {
   @EnvironmentObject private var model: AppModel
-
-  private let bars = 96
+  @StateObject private var state = ScrubState()
 
   var body: some View {
-    VStack(spacing: 4) {
+    VStack(spacing: 8) {
       GeometryReader { geometry in
-        HStack(alignment: .center, spacing: 2) {
-          ForEach(0..<bars, id: \.self) { index in
-            Capsule()
-              .fill(.white.opacity(played(index) ? 0.92 : 0.20))
-              .frame(width: max(1, geometry.size.width / CGFloat(bars) - 2),
-                     height: height(index))
-          }
+        let width = max(geometry.size.width, 1)
+        let ratio = state.dragRatio ?? progress
+        let knob: CGFloat = state.dragging ? 13 : (state.hover ? 11 : 8)
+
+        ZStack(alignment: .leading) {
+          Capsule()
+            .fill(.white.opacity(0.12))
+            .frame(height: 4)
+
+          Capsule()
+            .fill(LinearGradient(colors: [model.currentTint, .white.opacity(0.92)],
+                                 startPoint: .leading, endPoint: .trailing))
+            .frame(width: max(4, width * ratio), height: 4)
+
+          Circle()
+            .fill(.white)
+            .frame(width: knob, height: knob)
+            .shadow(color: model.currentTint.opacity(0.9), radius: 10)
+            .offset(x: min(max(width * ratio - knob / 2, 0), width - knob))
         }
-        .frame(width: geometry.size.width, height: 46, alignment: .center)
+        .frame(height: 22)
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onEnded { value in
-          guard model.durationMs > 0, geometry.size.width > 0 else { return }
-          let ratio = min(max(value.location.x / geometry.size.width, 0), 1)
-          let target = Int(Double(model.durationMs) * ratio)
-          Task {
-            model.seek(to: target)
-          }
-        })
+        .onHover { state.hover = $0 }
+        .gesture(
+          DragGesture(minimumDistance: 0)
+            .onChanged { value in
+              state.dragging = true
+              state.dragRatio = clamp(value.location.x / width)
+            }
+            .onEnded { value in
+              let target = Int(Double(model.durationMs) * clamp(value.location.x / width))
+              state.dragRatio = nil
+              state.dragging = false
+              if model.durationMs > 0 { model.seek(to: target) }
+            }
+        )
+        .animation(.easeOut(duration: 0.15), value: state.dragging)
+        .animation(.easeOut(duration: 0.15), value: state.hover)
       }
-      .frame(height: 46)
+      .frame(height: 22)
       .frame(maxWidth: 560)
 
       HStack {
         Text(Self.time(model.positionMs))
         Spacer()
-        Text(model.durationMs > 0 ? "-" + Self.time(max(0, model.durationMs - model.positionMs))
-                                  : "0:00")
+        Text(model.durationMs > 0
+             ? "-" + Self.time(max(0, model.durationMs - model.positionMs))
+             : "0:00")
       }
       .font(.system(size: 11).monospacedDigit())
       .foregroundStyle(.tertiary)
@@ -43,16 +74,11 @@ struct WaveformScrubber: View {
   }
 
   private var progress: Double {
-    model.durationMs > 0 ? Double(model.positionMs) / Double(model.durationMs) : 0
+    model.durationMs > 0 ? min(Double(model.positionMs) / Double(model.durationMs), 1) : 0
   }
 
-  private func played(_ index: Int) -> Bool {
-    Double(index) / Double(bars) <= progress
-  }
-
-  private func height(_ index: Int) -> CGFloat {
-    let t = Double(index) / Double(bars)
-    return CGFloat(8 + abs(sin(t * 11)) * 22 + (index % 5 == 0 ? 10 : 0))
+  private func clamp(_ value: Double) -> Double {
+    min(max(value, 0), 1)
   }
 
   private static func time(_ ms: Int) -> String {

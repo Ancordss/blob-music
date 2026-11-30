@@ -34,4 +34,5 @@ public protocol PluginClient: Sendable {
   func catalogs(from target: PluginTarget, type: String, id: String, skip: Int) async throws -> PluginItems
   func streams(from target: PluginTarget, type: String, id: String) async throws -> StreamResponse
   func search(from target: PluginTarget, type: String, catalogId: String, query: String) async throws -> PluginItems
+  func meta(from target: PluginTarget, type: String, id: String) async throws -> PluginItems.Item?
 }
