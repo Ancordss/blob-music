@@ -22,6 +22,10 @@ _Avoid_: canción, tema, track (úsalos solo para el nombre visible, nunca para 
 La variante de una pista — `remastered-2011`, `live`, `alt-version`. Forma parte de la Track Identity: un remaster y un live no son la misma pista.
 _Avoid_: versión (ambigua), remaster (es solo una Edition)
 
+**IdentityLink**:
+La afirmación de que dos Track Identities son la misma pista, confirmada por el usuario. Redirige las resoluciones hacia la canónica sin borrar la otra.
+_Avoid_: merge, duplicado, alias
+
 ### Reproducción
 
 **Transport**:
@@ -53,7 +57,7 @@ El orden global de Quality Tiers que decide qué Source gana una Resolution.
 _Avoid_: preferencia de calidad, setting
 
 **Override**:
-Preferencia persistente sobre una Track Identity o una Source concreta que anula la Quality Ladder para ese caso.
+Preferencia persistente sobre una Track Identity que ancla su Resolution a un Provider y, opcionalmente, a una Source concreta.
 _Avoid_: pin, favorito
 
 **Bit-perfect**:

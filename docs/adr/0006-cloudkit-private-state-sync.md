@@ -6,7 +6,7 @@ El estado que debe viajar entre dispositivos es pequeño y personal: cola, histo
 
 ## Decisión
 
-Se sincroniza con la base privada de CloudKit, detrás de un protocolo `StateStore` para poder cambiarlo sin tocar el dominio. Conflictos: last-writer-wins por campo usando `modifiedAt`. `Override` y `PluginGrant` usan tombstones. `QueueEntry.orderKey` es un fractional index, así reordenar no reescribe la lista. `Download` y `SourceRecord` no se sincronizan: son estado de disco.
+Se sincroniza con la base privada de CloudKit, detrás de un protocolo `StateStore` para poder cambiarlo sin tocar el dominio. Conflictos: last-writer-wins por registro usando `modifiedAt`; colecciones son aditivas y los borrados usan tombstone. `QueueEntry.orderKey` es un fractional index, así reordenar no reescribe la lista. `SourceRecord`, `TorrentJob` y `Download` no se sincronizan: describen el disco de una máquina.
 
 ## Consecuencias
 

@@ -1,7 +1,7 @@
 # blob-music — Diseño V1
 
 **Fecha:** 2026-11-30
-**Estado:** aprobado para planificación
+**Estado:** aprobado para planificación (revisión 2, tras spec review)
 **Alcance:** macOS 14+ (Apple Silicon e Intel), un solo usuario, biblioteca personal.
 
 ---
@@ -36,10 +36,10 @@ Por eso V1 construye el núcleo con los dos transports que dan control real (mot
 
 - Motor de audio propio con dos backends: bit-perfect (HAL directo) y procesado (AVAudioEngine), con hog mode, rate matching y gapless.
 - `MusicKitTransport` con `ApplicationMusicPlayer` (lossless según suscripción y ajuste del sistema).
-- Biblioteca local: escaneo de carpetas, lectura de tags, deduplicación.
+- Biblioteca local: escaneo de carpetas, lectura de tags, deduplicación por contenido.
 - `Library Sync` de Apple Music (liked, álbumes, playlists) vía MusicKit.
 - Identidad de pistas con MusicBrainz como eje y corpus de pruebas de ediciones.
-- Resolver puro con Quality Ladder y Overrides.
+- Resolver puro con Quality Ladder, Overrides y links de identidad.
 - Real-Debrid: magnet → URL → reproducción en vivo con cache tee a disco.
 - Host de plugins: manifiestos declarativos + scripts out-of-process con permisos.
 - UI editorial (Biblioteca + página de álbum) con inspector de fuentes.
@@ -69,6 +69,7 @@ flowchart TB
     RS[Resolver]
     QL[QualityLadder]
     EP[EditionParser]
+    TC[TransportCapabilities]
   end
   subgraph Play["Playback"]
     TP[Transport protocol]
@@ -81,50 +82,56 @@ flowchart TB
   subgraph Data["Data"]
     SD[(SwiftData)]
     CK[(CloudKit private)]
-    FS[LocalScanner]
   end
   subgraph Prov["Providers"]
     AM[AppleMusicProvider]
     MB[MusicBrainzProvider]
     RD[RealDebridProvider]
+    FS[LocalScanner]
     PH[PluginHost]
   end
   UI --> PC
   PC --> RS
-  RS --> Core
   PC --> TP
+  PC --> SD
   TP --> HAL
   TP --> ENG
   TP --> MK
   TP --> TEE
   TEE --> DEC
-  RS --> SD
   Prov --> SD
-  FS --> SD
-  SD <--> CK
   PH --> RD
+  SD <--> CK
 ```
+
+El `Resolver` no toca disco ni red: recibe `Source`s, `Override`s, `IdentityLink`s y un `ResolutionEnvironment` ya construidos por quien llama.
 
 ### 3.1 Paquetes (SPM local)
 
 | Paquete | Responsabilidad | Depende de |
 |---|---|---|
-| `Core` | modelos de dominio, `EditionParser`, `IdentityResolver`, `QualityLadder`, `Resolver`. Cero Foundation-IO, cero red | nada |
-| `Playback` | `Transport`, `HALOutput`, `EngineOutput`, `MusicKitTransport`, `CacheTeeServer`, `StreamDecoder` | Core, MusicKit |
+| `Core` | modelos de dominio, `TransportCapabilities`, `EditionParser`, `IdentityResolver`, `QualityLadder`, `Resolver`. Cero I/O | nada |
+| `Store` | records `@Model` de SwiftData y mapeo a/desde los tipos de `Core` | Core |
+| `Playback` | protocolo `Transport`, `PlaybackController`, `HALOutput`, `EngineOutput`, `MusicKitTransport`, `CacheTeeServer`, `StreamDecoder` | Core, MusicKit |
 | `Providers` | `AppleMusicProvider`, `MusicBrainzProvider`, `RealDebridProvider`, `LocalScanner` | Core |
 | `Plugins` | manifiestos declarativos, `ScriptHost` (JSON-RPC), permisos | Core |
 | `Sync` | mapeo a CloudKit, outbox, resolución de conflictos | Core |
+| `CLI` | ejecutable de humo: escanear, resolver, imprimir | Core, Store, Providers |
 | `App` | SwiftUI | todos |
 
-Regla de dependencia: `Core` no importa nada del proyecto. `Playback` no conoce SwiftData. `App` no habla HTTP ni toca CoreAudio directamente.
+`PlaybackController` vive en `Playback` y es el único que instancia transports.
+
+`TransportCapabilities` vive en `Core` porque `Candidate` lo lleva; `Playback` solo define implementaciones.
 
 ### 3.2 Invariantes
 
 1. `Resolver` es una función pura: mismos inputs, mismos outputs, sin reloj, sin red, sin disco.
-2. Ningún `Transport` recibe audio por IPC. El audio se produce en proceso.
-3. La UI nunca enumera capacidades: las lee de `TransportCapabilities`.
+2. Ningún `Transport` recibe audio desde otro **proceso**. El `CacheTeeServer` es in-process: el
+   loopback HTTP es transporte de bytes dentro de la app, no IPC entre plugins.
+3. La UI nunca enumera capacidades: las lee de `TransportCapabilities` del `Candidate`.
 4. Ningún valor de calidad mostrado proviene de la metadata del provider si se puede medir (archivos locales, RD) — en ese caso se mide con `AudioFile`.
 5. Los Overrides del usuario nunca se sobrescriben automáticamente.
+6. `PlaybackController` es el único que decide backend, fallback y avance de cola.
 
 ---
 
@@ -136,8 +143,8 @@ SwiftData con CloudKit impone: sin `@Attribute(.unique)`, todo opcional o con de
 @Model final class TrackIdentity {
   var id: UUID
   var title: String          // título mostrado, tal como llegó
-  var baseTitle: String      // sin sufijos de edición
-  var edition: String        // "remastered-2011", "live", "deluxe", ""
+  var baseTitle: String      // normalizado, sin sufijos de edición
+  var edition: String        // "remastered-2011" | "live" | "alt-version" | ""
   var artistCredit: String
   var artistKey: String      // artista normalizado para matching
   var durationMs: Int
@@ -153,17 +160,25 @@ SwiftData con CloudKit impone: sin `@Attribute(.unique)`, todo opcional o con de
   var id: UUID
   var identity: TrackIdentity?
   var providerId: String
-  var providerRef: String        // track id, path, magnet+file index
+  var providerRef: String        // track id, path absoluto, o magnet#índice
   var codec: String              // "flac", "alac", "aac", "mp3"
   var bitDepth: Int
   var sampleRateHz: Int
   var bitrateKbps: Int
-  var lossless: Bool
   var isMeasured: Bool           // true si vino de AudioFile, no de metadata
   var methodRaw: String          // localFile | directURL | bridgedSession
-  var health: String             // ok | stale | missing
+  var health: String             // ok | stale | missing | duplicate
   var lastVerifiedAt: Date?
   var modifiedAt: Date
+}
+
+@Model final class IdentityLink {
+  var id: UUID
+  var fromIdentityId: UUID       // la pista que sobra
+  var toIdentityId: UUID         // la canónica
+  var origin: String             // user | auto
+  var createdAt: Date
+  var deletedAt: Date?           // tombstone
 }
 
 @Model final class Provider {
@@ -176,13 +191,11 @@ SwiftData con CloudKit impone: sin `@Attribute(.unique)`, todo opcional o con de
 
 @Model final class Override {
   var id: UUID
-  var targetKind: String         // identity | source
-  var targetRef: String          // identity UUID o "providerId:providerRef"
+  var identityId: UUID
   var preferredProviderId: String
   var preferredSourceRef: String?
-  var origin: String             // user | auto
   var createdAt: Date
-  var deletedAt: Date?           // tombstone para State Sync
+  var deletedAt: Date?           // tombstone
 }
 
 @Model final class LibraryItem {
@@ -194,6 +207,15 @@ SwiftData con CloudKit impone: sin `@Attribute(.unique)`, todo opcional o con de
   var artistCredit: String?
   var identityId: UUID?
   var addedAt: Date
+  var orphanedAt: Date?
+}
+
+@Model final class PlaylistLocal {
+  var id: UUID
+  var name: String
+  var itemIdsCSV: String         // orderKey:identityId, separados por \n
+  var createdAt: Date
+  var modifiedAt: Date
 }
 
 @Model final class QueueEntry {
@@ -202,6 +224,22 @@ SwiftData con CloudKit impone: sin `@Attribute(.unique)`, todo opcional o con de
   var identityId: UUID
   var chosenSourceRef: String?
   var state: String              // pending | playing | played | failed
+  var modifiedAt: Date
+}
+
+@Model final class QualityLadderRecord {
+  var id: UUID                   // singleton
+  var tiersJSON: Data            // [QualityTier] codificado
+  var modifiedAt: Date
+}
+
+@Model final class TorrentJob {
+  var id: UUID
+  var providerRef: String        // magnet#índice
+  var status: String             // downloading | ready | failed
+  var progressPct: Int
+  var identityId: UUID?
+  var createdAt: Date
   var modifiedAt: Date
 }
 
@@ -226,7 +264,9 @@ SwiftData con CloudKit impone: sin `@Attribute(.unique)`, todo opcional o con de
 }
 ```
 
-`QualityTier` es un `struct` (no persiste): `(codec, bitDepth, sampleRateHz, bitrateKbps, lossless)` con `rank` derivado. `QualityLadder` persiste como el orden de `QualityTier` en `UserDefaults` la primera vez y en SwiftData después.
+`QualityTier` es un `struct` de `Core` y no persiste por sí solo; el singleton `QualityLadderRecord` guarda la escalera completa. Se siembra con `QualityLadder.standard` en el primer arranque.
+
+**Deduplicación.** `LocalScanner` calcula `contentHash = SHA-256(primer 1 MiB + size)` por archivo. Dos archivos con el mismo hash son el mismo contenido: solo el de mayor `QualityTier` produce un `SourceRecord`; el otro queda `health = duplicate` y se lista en el inspector como archivo redundante. Nunca se borra nada del disco.
 
 ---
 
@@ -234,22 +274,26 @@ SwiftData con CloudKit impone: sin `@Attribute(.unique)`, todo opcional o con de
 
 ### 5.1 `EditionParser`
 
-Entrada: título crudo. Salida: `(baseTitle, edition)`.
+Entrada: título crudo. Salida: `(baseTitle, edition, featuredArtist)`.
 
-Reglas, en orden, sobre el título normalizado (Unicode NFKD, minúsculas, colapso de espacios):
+Reglas sobre el título normalizado (NFKD, sin diacríticos, minúsculas, puntuación → espacio, colapso de espacios):
 
-| Patrón | edition | Nota |
+| Patrón | Efecto | Identidad |
 |---|---|---|
-| `(remaster(ed)?( \d{4})?)`, `- \d{4} remaster` | `remastered-<año o any>` | distinta identidad |
-| `(live ...)`, `- live at ...` | `live` | distinta identidad |
-| `(acoustic|unplugged|demo|instrumental|a cappella)` | `alt-version` | distinta identidad |
-| `(feat. X)` en el título | se mueve a `artistCredit` | misma identidad |
-| `(official (music )?video)`, `(lyric video)`, `(audio)` | se descarta | misma identidad |
-| `(deluxe|bonus track|explicit)` | se descarta | se conserva `edition = ""` |
+| `(remaster(ed)? (\d{4})?)`, `- \d{4} remaster` | `edition = remastered-<año o any>` | distinta |
+| `(live …)`, `- live at …` | `edition = live` | distinta |
+| `(acoustic\|unplugged\|demo\|instrumental\|a cappella)` | `edition = alt-version` | distinta |
+| `(feat. X)` | se mueve a `featuredArtist` | misma |
+| `(official (music )?video)`, `(lyric video)`, `(audio)` | se descarta | misma |
+| `(deluxe\|bonus track\|explicit)` | se descarta, **no** produce edición | misma |
 
-Dos `TrackIdentity` distintas si `baseTitle` o `edition` o `artistKey` difieren, o si `|Δduration| > 5000 ms`.
+`deluxe` no es una `Edition`: cambia el tracklist del álbum, no la grabación.
 
-### 5.2 Algoritmo
+### 5.2 `artistKey`
+
+Normalización fija, testeable: NFKD sin diacríticos, minúsculas, se elimina el prefijo `the `, `&` → `and`, se eliminan `feat.`/`ft.` y sufijos entre paréntesis, puntuación → espacio, colapso de espacios. `"The Beatles"`, `"Beatles"` y `"BEATLES"` colapsan al mismo `artistKey`.
+
+### 5.3 Algoritmo
 
 ```
 identity(for candidate, using mb) ->
@@ -257,15 +301,22 @@ identity(for candidate, using mb) ->
         r = mb.recordingByISRC(isrc); si existe -> link(mbid, confidence 1.0)
   2. t = mb.searchRecording(baseTitle, artistKey, durationMs ±3000)
         un solo hit con Δduration ≤ 2000 -> link(mbid, 0.9)
-        varios hits -> mejor Δduration, confidence 0.6, requiere confirmación
-  3. fuzzy local: misma baseTitle+edition normalizada, artista compatible,
-        Δduration ≤ 2000 -> link(0.5)
+        varios hits -> mejor Δ, confidence 0.6, requiere confirmación
+  3. fuzzy local: mismo baseTitle+edition+artistKey, Δduration ≤ 2000 -> link(0.5)
   4. ninguno -> nueva TrackIdentity, confidence 0
 ```
 
-`confidence < 0.6` nunca fusiona automáticamente: crea una identidad nueva y registra un candidato de mapeo. El usuario lo confirma desde el inspector ("¿misma pista?") y eso crea un `Override` con `origin = user`.
+Banda de duración, sin zonas muertas:
 
-MusicBrainz: rate limit 1 req/s, `User-Agent: blob-music/0.1 (contacto)`, cache local de respuestas por 30 días.
+| Δduration | Resultado |
+|---|---|
+| ≤ 2000 ms | fusión automática si `baseTitle`, `edition` y `artistKey` coinciden |
+| 2001–5000 ms | identidad nueva + propuesta de link (`confidence 0.4`), requiere confirmación |
+| > 5000 ms | identidades distintas, sin propuesta |
+
+Confirmar una propuesta crea un `IdentityLink` con `origin = user`. Un `IdentityLink` no borra la identidad sobrante: la marca como alias para que la próxima resolución la redirija a la canónica. Es reversible (tombstone).
+
+MusicBrainz: rate limit 1 req/s, `User-Agent: blob-music/0.1 (contacto)`, cache local 30 días.
 
 ---
 
@@ -273,49 +324,62 @@ MusicBrainz: rate limit 1 req/s, `User-Agent: blob-music/0.1 (contacto)`, cache 
 
 ```swift
 struct ResolutionEnvironment {
-  let availableProviders: Set<String>
-  let authorizedProviders: Set<String>   // MusicKit autorizado, RD con token válido
-  let localFiles: [String: URL]          // "providerId:providerRef" -> URL
-  let nowOffline: Bool
+  let availableProviders: Set<String>   // provider habilitado y alcanzable
+  let authorizedProviders: Set<String>  // MusicKit autorizado, RD con token válido
+  let nativeBackend: NativeBackend      // .bitPerfect | .processed
+  let isOffline: Bool
 }
 
-enum CandidateMethod { case localFile, directURL, bridgedSession }
+enum NativeBackend { case bitPerfect, processed }
 
 struct Candidate {
-  let sourceRef: String
-  let providerId: String
-  let tier: QualityTier
-  let method: CandidateMethod
+  let source: SourceRecord
   let capabilities: TransportCapabilities
-  let score: Double
+  let isBitPerfect: Bool
 }
 
 func resolve(identity: TrackIdentity,
              sources: [SourceRecord],
+             links: [IdentityLink],
              ladder: QualityLadder,
              overrides: [Override],
              env: ResolutionEnvironment) -> [Candidate]
 ```
 
+**Regla método → transport.** No hay ambigüedad:
+
+| `SourceRecord.method` | Transport | Capacidades |
+|---|---|---|
+| `.localFile` | `HALOutput` si `env.nativeBackend == .bitPerfect`, si no `EngineOutput` | las del backend elegido |
+| `.directURL` | igual que `.localFile` (el tee entrega PCM en proceso) | las del backend elegido |
+| `.bridgedSession` | `MusicKitTransport` | `[.seek, .hostQueue]` |
+
+Filtros, en orden: `health != .missing && != .duplicate`; provider en `availableProviders`; si `isOffline`, fuera `.directURL`; si `.bridgedSession`, provider en `authorizedProviders`.
+
 Orden:
 
-1. `Override` de la identidad o de la fuente con `origin == user` → primero, si su transport está disponible.
-2. `ladder.rank(tier)` descendente.
+1. `Override` con `origin == user` para esa identidad → primero.
+2. `ladder.rank(tier)` ascendente (0 = mejor).
 3. `health == ok` antes que `stale`.
 4. `lastVerifiedAt` más reciente.
 5. `providerId` alfabético (determinismo en tests).
-
-Fuera del resultado: `health == missing`, `!env.availableProviders.contains(provider)`, `nowOffline && method == .directURL`, `bridgedSession` sin autorización.
 
 ---
 
 ## 7. Transports
 
 ```swift
-struct TransportCapabilities: OptionSet, Codable {
+struct TransportCapabilities: OptionSet, Codable, Sendable {
   let rawValue: Int
   static let seek, gapless, rateMatch, appVolume, equalizer,
-             crossfade, qualityControl, hostQueue
+             crossfade, qualityControl, hostQueue  // 1<<0 ... 1<<7
+}
+
+enum TransportError: Error, Equatable {
+  case unsupported(TransportOperation)   // seek | setVolume | setQuality | next
+  case fileMissing(String)
+  case deviceRejected(String)
+  case playbackFailed(String)
 }
 
 protocol Transport: AnyObject {
@@ -324,10 +388,11 @@ protocol Transport: AnyObject {
   func load(_ candidate: Candidate, startAt ms: Int) async throws
   func play() async throws
   func pause() async
-  func seek(to ms: Int) async throws          // throw si !capabilities.seek
-  func setVolume(_ v: Float) async throws     // throw si !capabilities.appVolume
+  func seek(to ms: Int) async throws
+  func setVolume(_ v: Float) async throws
   func stop() async
-  var events: AsyncStream<TransportEvent> { get }
+  var events: AsyncStream<TransportEvent> { get }   // position, ended, failed, resampled
+  var positionMs: Int { get async }
 }
 ```
 
@@ -335,35 +400,48 @@ protocol Transport: AnyObject {
 
 ### 7.1 `HALOutput` (bit-perfect)
 
-- `AudioUnit` con `kAudioUnitSubType_HALOutput`, formato del archivo abierto sin conversión.
-- Hog mode: `kAudioDevicePropertyHogMode` con `pid_t(os.getpid())`.
+- `AudioUnit` con `kAudioUnitSubType_HALOutput`, formato del archivo sin conversión.
+- Hog mode: `kAudioDevicePropertyHogMode` con `pid_t(getpid())`.
 - Rate matching: `kAudioDevicePropertyNominalSampleRate` = rate del archivo, antes de instanciar el AU.
-- Reformateo: se configura el `AudioStreamBasicDescription` de salida igual al del archivo; si el dispositivo rechaza el rate, se elige el más cercano y se emite `event: .resampled(from:to:)`.
-- `capabilities`: `seek, gapless, rateMatch, hostQueue`. `isBitPerfect = true`.
-- Gapless: dos `AudioFile` precargados, `AudioConverter` por archivo, cola de buffers de 2 tracks; el segundo se encola con precisión de muestra.
+- Si el dispositivo rechaza el rate: se elige el más cercano, `isBitPerfect = false` y evento `resampled(from:to:)`.
+- `capabilities`: `seek, gapless, rateMatch, hostQueue`.
+- Gapless: dos `AudioFile` precargados, cola de buffers de 2 tracks con precisión de muestra.
 
 ### 7.2 `EngineOutput` (procesado)
 
 - `AVAudioEngine` + `AVAudioPlayerNode` + `AVAudioUnitEQ`.
-- `capabilities`: `seek, gapless, appVolume, equalizer, crossfade, hostQueue`. `isBitPerfect = false`.
+- `capabilities`: `seek, gapless, appVolume, equalizer, crossfade, hostQueue`.
 - Se activa cuando el usuario enciende EQ o crossfade, o cuando `HALOutput` no puede tomar el dispositivo.
 - El Now Playing muestra `procesado` y el motivo.
 
 ### 7.3 `MusicKitTransport`
 
 - `MusicAuthorization.request()` + `ApplicationMusicPlayer`.
-- Developer token: JWT ES256 firmado con `.p8` de Media Services (team ID, key ID), generado en el cliente, guardado en Keychain, refrescado cada 6 h.
-- `capabilities`: `hostQueue` únicamente. Lo demás lanza.
-- Cola: 1 track más el siguiente. La app avanza con `player.state` y `playbackTime`; nunca cede la cola completa.
-- Calidad: la decide el ajuste del sistema. La app compara `currentSong` con el tier esperado y muestra `measuredTier` o `systemTier` con el asterisco. `qualityControl` no está en `capabilities`.
+- Developer token: JWT ES256 firmado con el `.p8` de Media Services, generado en el cliente, guardado en Keychain, refrescado cada 6 h.
+- `capabilities`: `seek, hostQueue`.
+- Cola: 1 track más el siguiente; la app avanza con `player.state` y `playbackTime`.
+- Calidad: la decide el ajuste del sistema. **Hipótesis a verificar en el spike M0(a):** MusicKit no expone control de tier por sesión; si lo expusiera, se añade `qualityControl` y el transporte lo usa. Mientras no se verifique, la UI muestra el tier del sistema con asterisco.
 
 ### 7.4 `CacheTeeServer` + `StreamDecoder`
 
-- Servidor HTTP local en `127.0.0.1` con puerto efímero, un solo cliente, token por sesión.
-- `GET /s/<token>` soporta `Range`.
+- Servidor HTTP local en `127.0.0.1` (in-process), puerto efímero, token por sesión, `Range` soportado.
 - Fuente: `URLSession` con `AsyncBytes` contra la URL de RD.
-- Escribe a `~/Library/Caches/blob-music/tee/<sha256>.partial`; al completar, verifica tamaño, mide con `AudioFile` y mueve a `~/Music/blob-music/Inbox/`.
-- `StreamDecoder` usa `AudioFileStream` + `AudioConverter` para producir PCM mientras llega el archivo. Si el contenedor no es soportado por `AudioFileStream`, se espera la descarga completa y se abre con `AVAudioFile` (el inspector lo informa).
+- Clave del archivo: `BLAKE3(providerId + providerRef)` — **no** la URL, que cambia en cada resolución. Así el corte y la reanudación sobreviven a una URL nueva.
+- Escritura a `~/Library/Caches/blob-music/tee/<hash>.partial`; al completar: verifica tamaño, mide con `AudioFile`, mueve a `~/Music/blob-music/Inbox/`, crea un `Download`, y **crea un `SourceRecord` nuevo** con `providerId = local`, `providerRef` = path absoluto, `isMeasured = true`. El `SourceRecord` de RD queda `stale` hasta la próxima re-resolución.
+- `StreamDecoder`: `AudioFileStream` + `AudioConverter` para PCM progresivo. Si el contenedor no es soportado, espera la descarga completa y abre con `AVAudioFile`; el inspector lo informa.
+
+### 7.5 `PlaybackController`
+
+Único orquestador. Estado: `queue: [QueueEntry]`, `current: Candidate?`, `transport: Transport?`, `dspEnabled: Bool`.
+
+| Responsabilidad | Regla |
+|---|---|
+| Elegir backend | `dspEnabled == false` → `HALOutput`; si `load` falla por dispositivo ocupado → `EngineOutput` + evento `degraded` |
+| Elegir transport | por `method` según §6 |
+| Fallback | `TransportError.playbackFailed` o `.fileMissing` → siguiente `Candidate`; si se agotan, estado `failed` visible en la cola |
+| Avance de cola | `events.ended` → siguiente `QueueEntry`; en `MusicKitTransport`, cuando `positionMs` alcanza la duración menos 1 s |
+| Re-resolver | en cada `load` recalcula `Candidate`s; nunca reutiliza una URL |
+| Publicar a la UI | `AsyncStream<NowPlaying>` con título, provider, `measuredTier`, `isBitPerfect`, `capabilities` |
 
 ---
 
@@ -382,8 +460,11 @@ Real-Debrid: `POST /torrents/addMagnet`, `GET /torrents/info/{id}`, `POST /unres
 
 ### 8.2 Manifiesto declarativo
 
+La `map` es un conjunto **cerrado** de claves; el resultado debe poder construir un `SourceRecord` completo.
+
 ```json
 {
+  "manifestVersion": 1,
   "id": "deezer",
   "name": "Deezer",
   "version": "1.0.0",
@@ -398,19 +479,30 @@ Real-Debrid: `POST /torrents/addMagnet`, `GET /torrents/info/{id}`, `POST /unres
       "providerRef": "$.id",
       "title": "$.title",
       "artist": "$.artist.name",
+      "album": "$.album.title",
       "durationMs": "$.duration * 1000",
-      "album": "$.album.title"
+      "isrc": "$.isrc"
     }
   },
   "resolve": {
     "method": "GET",
     "url": "https://api.deezer.com/track/{providerRef}",
-    "map": { "quality": "$.album.tracks.data[0].__unused" }
+    "map": {
+      "providerRef": "$.id",
+      "codec": "$.codec",
+      "bitDepth": "$.bitDepth",
+      "sampleRateHz": "$.sampleRateHz",
+      "bitrateKbps": "$.bitrateKbps",
+      "url": "$.playbackUrl"
+    },
+    "methodKind": "directURL"
   }
 }
 ```
 
-Reglas: JSONPath sobre JSON; sin expresiones arbitrarias; `{query}`, `{providerRef}` son las únicas interpolaciones; `network` es la allowlist efectiva.
+Claves permitidas en `search.map`: `providerRef, title, artist, album, durationMs, isrc, mbid`.
+Claves permitidas en `resolve.map`: `providerRef, codec, bitDepth, sampleRateHz, bitrateKbps, url, methodKind`.
+Un manifiesto que use una clave fuera de la lista se rechaza al instalar, con el campo señalado. `network` es la allowlist efectiva; `{query}` y `{providerRef}` son las únicas interpolaciones.
 
 ### 8.3 Plugins de script
 
@@ -418,8 +510,8 @@ Reglas: JSONPath sobre JSON; sin expresiones arbitrarias; `{query}`, `{providerR
 - Métodos: `initialize`, `catalog.search`, `library.sync`, `source.resolve`, `auth.begin`, `auth.complete`, `shutdown`.
 - RPC del host hacia el plugin: `net.get` (allowlist), `credential.get` (solo tras grant), `log`.
 - Timeouts: 5 s search/library, 15 s resolve, 30 s auth.
-- Sin red propia: **toda** petición pasa por el host. El plugin no necesita entitlement de red y la allowlist es verificable.
-- Crash o timeout → `kill(SIGKILL)`, provider a `degraded`, se excluye del `ResolutionEnvironment` por el resto de la sesión.
+- Sin red propia: **toda** petición pasa por el host vía `net.get`.
+- Crash o timeout → `kill(SIGKILL)`, provider a `degraded`, excluido del `ResolutionEnvironment` por el resto de la sesión.
 
 ---
 
@@ -427,24 +519,25 @@ Reglas: JSONPath sobre JSON; sin expresiones arbitrarias; `{query}`, `{providerR
 
 | Fuente | Cómo | Qué trae |
 |---|---|---|
-| `local` | `LocalScanner`: recorrido de carpetas configuradas, lectura de tags con `AVAsset`, hash de ruta+tamaño+mtime para no reescanear | pistas, álbumes |
-| `apple` | `MusicLibraryRequest` (álbumes, canciones, playlists), paginado | items de biblioteca + ISRC |
+| `local` | `LocalScanner`: carpetas configuradas, tags con `AVAsset`, `contentHash` BLAKE3, dedupe por hash | pistas, álbumes |
+| `apple` | `MusicLibraryRequest` (álbumes, canciones, playlists), paginado | items + ISRC |
 | `musicbrainz` | solo bajo demanda durante identidad | recordings, release groups |
-| `realdebrid` | sin biblioteca; los magnets que el usuario agrega generan items `rd-queue` | pendientes |
+| `realdebrid` | sin biblioteca: cada magnet agregado crea un `TorrentJob` y, al completarse, un `LibraryItem` del provider `local` | pendientes y descargas |
 | plugins | `library.sync` si declaran la capacidad | lo que devuelvan |
 
-`Library Sync` es unidireccional (Provider → app) y **nunca borra**: si un item desaparece del provider, se marca `orphanedAt` y se conserva.
+Es unidireccional (Provider → app) y **nunca borra**: si un item desaparece del provider, se marca `orphanedAt`.
 
 ---
 
 ## 10. State Sync
 
-- `CKRecord` por entidad: `QueueEntry`, `Override`, `PlaylistLocal`, `QualityLadder`, `PluginGrant`.
-- `modifiedAt` por registro; conflicto = last-writer-wins por campo (los campos con `modifiedAt` más reciente ganan; los demás se preservan).
-- `Override` y `PluginGrant` usan tombstone (`deletedAt`) — nunca se borran del contenedor.
-- `QueueEntry.orderKey` usa fractional indexing (strings entre `a` y `z`), así reordenar no reescribe la lista ni genera conflictos.
-- `Download` y `SourceRecord` **no** se sincronizan: son estado del disco local.
-- Sin red: outbox en SwiftData con `pendingUpload`; se vacía por orden de `modifiedAt`.
+- `CKRecord` por entidad: `TrackIdentity`, `IdentityLink`, `Override`, `QueueEntry`, `PlaylistLocal`, `QualityLadderRecord`, `PluginGrant`, `LibraryItem`.
+- `SourceRecord`, `TorrentJob` y `Download` **no** se sincronizan: describen el disco y las sesiones de una máquina. La otra Mac re-resuelve sus propias fuentes.
+- Conflicto: **last-writer-wins por registro** usando `modifiedAt`. No hay timestamps por campo; para las entidades con varios campos independientes (`PlaylistLocal`, `QualityLadderRecord`) el registro entero es la unidad, aceptando que una edición concurrente pierda.
+- Colecciones (`QueueEntry`, `PlaylistLocal.items`) son aditivas: entradas ausentes no se borran sin tombstone.
+- `Override`, `IdentityLink` y `PluginGrant` usan tombstone (`deletedAt`); nunca se borran del contenedor.
+- `QueueEntry.orderKey` es un fractional index (strings entre `a` y `z`): reordenar no reescribe la lista ni genera conflictos.
+- Sin red o sin cuenta de iCloud: outbox en SwiftData con `pendingUpload`, se vacía por `modifiedAt` ascendente. La app funciona completa sin iCloud; el sync aparece como `deshabilitado` en ajustes.
 
 ---
 
@@ -455,22 +548,30 @@ Dirección: **editorial**. Navegar es una revista; trabajar es el inspector.
 ### 11.1 Pantallas
 
 1. **Biblioteca** — rejilla de álbumes (artwork 148 pt, `LazyVGrid` adaptable), encabezados en serif, secciones *Recién agregado*, *Artistas*, *Descargas*. Filtro por provider como chips.
-2. **Álbum** — artwork 260 pt, título serif, tracklist con columnas `#  TÍTULO  CALIDAD  DURACIÓN`, calidad como botón-chip.
-3. **Inspector** — hoja lateral de 300 pt; tarjetas de fuente con provider, tier, método y capacidades; botón *Fijar esta fuente*.
-4. **Now Playing** — barra inferior persistente + vista expandida con artwork grande, medidor de espectro solo en `EngineOutput`.
-5. **Plugins** — lista, permisos otorgados, estado (`active`, `degraded`, `disabled`), botón *Instalar desde carpeta*.
+2. **Álbum** — artwork 260 pt, título serif, tracklist `#  TÍTULO  CALIDAD  DURACIÓN`, calidad como botón-chip.
+3. **Inspector** — hoja lateral de 352 pt; tarjetas de fuente con provider, tier, método y capacidades; *Fijar esta fuente*.
+4. **Now Playing** — barra inferior persistente + vista expandida con artwork grande.
+5. **Plugins** — lista, permisos, estado (`active`, `degraded`, `disabled`), *Instalar desde carpeta*.
+6. **Cola** — lista ordenable; cada entrada muestra el `Candidate` elegido y, si falló, el motivo.
 
-### 11.2 Reglas
+### 11.2 Interacción
+
+- Abrir el inspector **no** cambia la reproducción. La fila del chip es el ancla; en ventanas < 1180 pt el inspector se superpone, en ≥ 1180 pt empuja el contenido.
+- *Fijar* escribe un `Override` y actualiza el chip de esa pista en el tracklist; el Now Playing solo cambia si esa pista está sonando.
+- Cambio de fuente en caliente: si la pista está sonando, el `PlaybackController` conserva `positionMs`, hace `load` del nuevo `Candidate` y hace `seek`. Si el nuevo `Candidate` no soporta `seek`, arranca desde el inicio y lo dice.
+- Si el `Candidate` en reproducción pasa a `stale` (RD expiró) a mitad de pista, la reproducción continúa hasta el final del buffer y el siguiente `load` re-resuelve.
+- Atajos: `Space`, `⌘F`, `⌘I`, `⌘→/←`, `⌥⌘Q`.
+
+### 11.3 Reglas
 
 - El badge de calidad es un botón en toda superficie.
 - `*` cuando el tier efectivo ≠ tier pedido.
 - Si un transporte está `procesado`, se dice y se explica por qué.
 - Nunca se muestra una capacidad apagada sin motivo visible.
-- Atajos: `Space` play/pause, `⌘F` buscar, `⌘I` inspector, `⌘→/←` siguiente/anterior, `⌥⌘Q` alternar calidad.
 
-### 11.3 Estados vacíos
+### 11.4 Estados vacíos
 
-Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: "Real-Debrid no está conectado" con botón. Plugin `degraded`: banner en Plugins, no modal.
+Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: "Real-Debrid no está conectado". Sin iCloud: "State Sync deshabilitado". Plugin `degraded`: banner en Plugins, no modal.
 
 ---
 
@@ -479,27 +580,32 @@ Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: 
 | Fallo | Detección | Respuesta |
 |---|---|---|
 | URL de RD expirada | 403/410 | re-resolver; si falla, siguiente Candidate; Source a `stale` |
-| Torrent no cacheado | `info.status == downloading` | no bloquea; siguiente Candidate; aviso al completar |
+| Torrent no cacheado | `info.status == downloading` | no bloquea; siguiente Candidate; `TorrentJob` avisa al completar |
 | MusicKit sin autorizar | `MusicAuthorization.status` | transport fuera del resolver; banner |
 | Tier real ≠ pedido | `currentSong` + settings | se muestra el medido |
 | Archivo movido | `fileExists == false` | Source a `missing`; re-escanear |
 | Plugin crashea/cuelga | exit code / timeout | kill; `degraded` por sesión |
 | Host no permitido | allowlist | deny; registro en Plugins |
-| Dispositivo ocupado | `hogMode` falla | `EngineOutput`; badge "procesado" |
+| Dispositivo ocupado | hog mode falla | `EngineOutput`; badge "procesado" |
 | Rate no soportado | HAL rechaza | rate más cercano + evento `resampled` |
-| Conflicto CloudKit | `modifiedAt` | LWW por campo |
+| Dispositivo desaparece o cambia de rate con hog mode tomado | `kAudioDevicePropertyDeviceIsAlive` / listener de rate | `stop`, reabrir en el dispositivo por defecto, aviso |
+| Disco lleno durante el tee | `ENOSPC` al escribir | aborta la descarga, borra el `.partial`, `TorrentJob` a `failed` |
+| Conflicto CloudKit | `modifiedAt` | LWW por registro |
 | Sin red | `NWPathMonitor` | solo locales y descargas |
+| Sin cuenta de iCloud | `CKContainer.accountStatus` | State Sync `disabled`, resto funciona |
 
 ---
 
 ## 13. Verificación
 
-1. **`Resolver`** — tabla exhaustiva identidad × ladder × environment; sin audio ni red.
+1. **`Resolver`** — tabla exhaustiva fuente × ladder × environment × overrides.
 2. **Corpus de identidad** — 60 títulos reales con ediciones; grupos esperados escritos a mano.
-3. **Suite de conformidad de Transports** — misma suite para `HALOutput`, `EngineOutput`, `MusicKitTransport`; toda operación fuera de `capabilities` debe lanzar.
-4. **Cache tee** — byte-exactitud, `Range`, corte y reanudación, archivo final medido.
+3. **Suite de conformidad de Transports** — misma suite para `HALOutput`, `EngineOutput`, `MusicKitTransport`; toda operación fuera de `capabilities` lanza.
+4. **Cache tee** — byte-exactitud, `Range`, corte y reanudación con URL distinta, archivo final medido.
 5. **Host de plugins** — plugin falso: contrato, permiso denegado, crash, timeout.
-6. **Smoke manual** — local → Apple → local sin cortes; matar la red a mitad de play; álbum con 1 pista solo en Apple.
+6. **Library Sync** — item que desaparece del provider queda `orphaned`, no borrado; re-scan no duplica por `contentHash`.
+7. **State Sync** — dos contextos en memoria: LWW por registro, outbox sin red, tombstone no resucita.
+8. **Smoke manual** — local → Apple → local sin cortes; matar la red a mitad de play; álbum con una pista solo en Apple.
 
 ---
 
@@ -507,13 +613,13 @@ Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: 
 
 | Hito | Contenido | Gate |
 |---|---|---|
-| **M0 Spikes** (3 días) | (a) MusicKit: ¿se puede fijar el tier por sesión? (b) HAL bit-perfect con hog mode en macOS 26. (c) RD `unrestrict` + tee. | Cada spike produce un `.md` con resultado y una decisión |
-| **M1 Core** | modelos, `EditionParser`, `IdentityResolver`, `Resolver`, ladder, overrides | 100 % de los tests de resolución e identidad en verde |
-| **M2 Local + Playback** | scanner, `HALOutput`, `EngineOutput`, gapless, rate matching | reproducir un FLAC 24/96 con hog mode verificado en `Audio MIDI Setup` |
-| **M3 UI** | Biblioteca, Álbum, Inspector, Now Playing, atajos | maqueta HTML implementada; QA de estados vacíos |
-| **M4 Apple** | `MusicKitTransport`, Library Sync de Apple | cola mixta Apple/local sin desincronización en 30 min de uso |
-| **M5 RD** | provider, tee, medición de calidad | pista de RD suena, se cachea y sobrevive a un reinicio offline |
-| **M6 Plugins** | manifiestos, `ScriptHost`, permisos, plugin de ejemplo (metadata de Spotify) | plugin roto no tumba la app ni filtra credenciales |
+| **M0 Spikes** (3 días) | (a) ¿MusicKit expone control de tier? (b) HAL bit-perfect con hog mode en macOS 26. (c) RD `unrestrict` + tee. | Cada spike produce un `.md` con resultado y la decisión que habilita o bloquea |
+| **M1 Core** | modelos, `EditionParser`, `artistKey`, identidad, `Resolver`, ladder, overrides, links | 100 % de los tests de resolución e identidad en verde |
+| **M2 Local + Playback** | scanner, dedupe, `HALOutput`, `EngineOutput`, gapless, rate matching | FLAC 24/96 con hog mode verificado en `Audio MIDI Setup` |
+| **M3 UI** | Biblioteca, Álbum, Inspector, Now Playing, Cola, atajos | maqueta HTML implementada; QA de estados vacíos |
+| **M4 Apple** | `MusicKitTransport`, Library Sync de Apple | cola mixta Apple/local sin desincronización en 30 min |
+| **M5 RD** | provider, tee, medición, `TorrentJob` | pista de RD suena, se cachea y sobrevive a un reinicio offline |
+| **M6 Plugins** | manifiestos, `ScriptHost`, permisos, plugin de ejemplo | plugin roto no tumba la app ni filtra credenciales |
 | **M7 Sync** | CloudKit, outbox, conflictos | dos Macs con la misma cola; editar en ambas sin perder datos |
 
 ---
@@ -523,14 +629,14 @@ Sin Library Sync: "Conecta Apple Music o escanea una carpeta". Sin token de RD: 
 | Riesgo | Impacto | Mitigación |
 |---|---|---|
 | MusicKit no permite elegir tier | el ladder solo elige entre fuentes, no dentro de Apple | se declara `qualityControl` ausente; el badge muestra el tier del sistema |
-| HAL bit-perfect varía por dispositivo | el claim del producto se debilita | `isBitPerfect` es por sesión y se verifica contra el rate real del dispositivo |
+| HAL bit-perfect varía por dispositivo | el claim del producto se debilita | `isBitPerfect` es por sesión y se verifica contra el rate real |
 | RD: URLs cortas, torrents muertos | reproducción errática | live-first con tee; degradación a siguiente Candidate |
-| SwiftData + CloudKit | limitaciones de esquema y conflictos silenciosos | esquema plano, sin uniques, tombstones, LWW por campo |
-| ABI de plugins pública | contrato de mantenimiento permanente | versionado semántico + `initialize` con negociación; sin garantía hasta V2 |
+| SwiftData + CloudKit | conflictos y limitaciones de esquema | esquema plano, sin uniques, tombstones, LWW por registro |
+| ABI de plugins pública | contrato de mantenimiento permanente | versionado (`manifestVersion`) + `initialize` con negociación |
 | Apple Developer Program | bloquea MusicKit | prerrequisito explícito; sin él, M4 no arranca |
 
 ---
 
 ## 16. Legal
 
-La app no elude DRM ni distribuye contenido. Real-Debrid se usa con credenciales del usuario y acciones iniciadas por el usuario. El material descargado por torrent es responsabilidad del usuario y puede ser ilegal según la jurisdicción. El token de RD, el `.p8` de Apple y las cookies de plugins viven en Keychain; no hay telemetría ni salida de datos salvo las llamadas a los providers.
+La app no elude DRM ni distribuye contenido. Real-Debrid se usa con credenciales del usuario y acciones iniciadas por el usuario. El material descargado por torrent es responsabilidad del usuario y puede ser ilegal según la jurisdicción. El token de RD, el `.p8` de Apple y las credenciales de plugins viven en Keychain; no hay telemetría.

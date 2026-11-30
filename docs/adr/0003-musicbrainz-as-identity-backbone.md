@@ -12,4 +12,4 @@ MusicBrainz es la columna vertebral: cada `TrackIdentity` obtiene un `mbid` de r
 
 - Se asume una dependencia externa con rate limit (1 req/s) y cache local de 30 días.
 - Hay lanzamientos recientes que MusicBrainz todavía no tiene: quedan como identidad local sin `mbid` hasta que aparezcan.
-- Un Override del usuario es el único mecanismo que une dos identidades; es reversible y se sincroniza.
+- Un `IdentityLink` confirmado por el usuario es el único mecanismo que une dos identidades; es reversible y se sincroniza.
