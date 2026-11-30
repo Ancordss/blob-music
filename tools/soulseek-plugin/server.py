@@ -265,7 +265,7 @@ def candidates(base, key, artist, title, deadline):
                           "filename": name, "size": file.get("size") or 0,
                           "bitDepth": depth, "bitRate": rate})
     picks.sort(key=lambda p: (p["score"], p["slot"], -p["queue"]), reverse=True)
-    return picks[:2]
+    return picks[:4]
 
 
 def local_path_for(folder, filename):
@@ -472,8 +472,6 @@ def live_entry(pick, state=None):
         transferred = state.get("bytesTransferred") or 0
         place = state.get("placeInQueue")
         if transferred <= 0:
-            # Sin bytes todavía no hay nada que reproducir: se avisa y punto.
-            entry.pop("url", None)
             entry["title"] = ("en cola #%s · %s" % (place, name)
                               if place else "esperando al peer · " + name)
         else:
@@ -515,7 +513,10 @@ def streams_for(raw_id):
     if not picks:
         return []
 
-    pick = picks[0]
+    # Primero uno que pueda empezar ya (slot libre y sin cola); el de mejor
+    # calidad se encola aparte para tenerlo listo sin hacer esperar.
+    fast = next((p for p in picks if p["slot"] and not p["queue"]), picks[0])
+    pick = fast
     status, data = slskd(
         base, key, "POST",
         "transfers/downloads/" + urllib.parse.quote(pick["username"], safe=""),
@@ -529,7 +530,19 @@ def streams_for(raw_id):
         pick = existing
 
     _downloads[raw_id] = pick
+    best = picks[0]
+    if best["filename"] != pick["filename"]:
+        threading.Thread(target=enqueue_only, args=(base, key, best), daemon=True).start()
     return [live_entry(pick, transfer_state(base, key, pick["username"], pick["filename"]))]
+
+
+def enqueue_only(base, key, pick):
+    try:
+        slskd(base, key, "POST",
+              "transfers/downloads/" + urllib.parse.quote(pick["username"], safe=""),
+              [{"filename": pick["filename"], "size": pick["size"]}])
+    except Exception as error:
+        sys.stderr.write("[soulseek] cola secundaria: %s\n" % error)
 
 
 def existing_transfer(base, key, filename):
@@ -603,11 +616,12 @@ class Handler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
 
     def _live_media(self, meta):
-        """Sirve el archivo mientras se descarga: espera bytes y los entrega."""
+        """Transmisión progresiva real: cabeceras ya, cuerpo según llega."""
         folder = settings()[2]
         if not folder:
             return self._json({"error": "falta la carpeta de descargas"}, 400)
-        wait_until = time.monotonic() + 15
+
+        wait_until = time.monotonic() + 30
         path = None
         while True:
             path = live_file(folder, meta["username"], meta["filename"])
@@ -627,59 +641,52 @@ class Handler(BaseHTTPRequestHandler):
             ranged = True
             start = int(match.group(1) or 0)
             if match.group(2):
-                end = int(match.group(2))
-            end = min(end, start + 1024 * 1024 - 1, max(total - 1, 0))
+                end = min(int(match.group(2)), max(total - 1, 0))
             if total and start > end:
                 self.send_response(416)
                 self.send_header("Content-Range", "bytes */%d" % total)
                 self.end_headers()
                 return
 
-        wait_until = time.monotonic() + 60
+        # Al menos un byte antes de contestar: si el peer no ha dado nada, 503.
+        wait_until = time.monotonic() + 30
         while True:
             try:
                 size = os.path.getsize(path)
             except OSError:
                 size = 0
-            if size > end or (total and size >= total) or time.monotonic() > wait_until:
+            if size > start or time.monotonic() > wait_until:
                 break
             time.sleep(0.2)
-
-        try:
-            size = os.path.getsize(path)
-        except OSError:
-            size = 0
-        if size == 0:
+        if size <= start:
             self.send_response(503)
             self.send_header("Retry-After", "5")
             self.end_headers()
             return
 
-        end = min(end, size - 1)
         length = end - start + 1
         self.send_response(206 if ranged else 200)
         self.send_header("Content-Type",
                          CONTENT_TYPES.get(extension(path), "application/octet-stream"))
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(length if ranged else total))
+        self.send_header("Content-Length", str(length))
         if ranged:
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, total))
         self.end_headers()
 
+        # Cuerpo: se lee lo que hay y se espera el resto, sin inventar el final.
+        stall_since = time.monotonic()
         with open(path, "rb") as handle:
             handle.seek(start)
-            limit = length if ranged else total
             sent = 0
-            while sent < limit:
-                chunk = handle.read(min(65536, limit - sent))
+            while sent < length:
+                chunk = handle.read(min(65536, length - sent))
                 if chunk:
                     self.wfile.write(chunk)
                     sent += len(chunk)
+                    stall_since = time.monotonic()
                     continue
-                try:
-                    if total and os.path.getsize(path) >= total:
-                        break
-                except OSError:
+                if time.monotonic() - stall_since > 60:
                     break
                 time.sleep(0.2)
 
