@@ -12,6 +12,7 @@ import base64
 import html
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import sys
 import time
@@ -129,7 +130,9 @@ def load_art_cache():
     global _art_cache
     try:
         with open(ART_CACHE_PATH, encoding="utf-8") as handle:
-            _art_cache = json.load(handle) or {}
+            # Los nulos no se conservan: con el respaldo de iTunes merecen
+            # otro intento en cada arranque (el presupuesto los limita).
+            _art_cache = {k: v for k, v in (json.load(handle) or {}).items() if v}
     except Exception:
         _art_cache = {}
 
@@ -151,12 +154,11 @@ def save_art_cache():
 load_art_cache()
 
 
+def normalizeish(text):
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
 def deezer_art(artist, title):
-    """Portada real vía Deezer (sin clave). Last.fm solo da placeholders."""
-    key = (artist.lower() + "|" + title.lower())
-    if key in _art_cache:
-        return _art_cache[key]
-    art = None
     try:
         url = "https://api.deezer.com/search?" + urllib.parse.urlencode(
             {"q": 'artist:"%s" track:"%s"' % (artist, title), "limit": 1})
@@ -167,9 +169,46 @@ def deezer_art(artist, title):
         data = payload.get("data") or []
         if data:
             album = data[0].get("album") or {}
-            art = album.get("cover_xl") or album.get("cover_big") or album.get("cover_medium")
+            return (album.get("cover_xl") or album.get("cover_big")
+                    or album.get("cover_medium"))
     except Exception:
-        art = None
+        pass
+    return None
+
+
+def itunes_art(artist, title):
+    """Respaldo cuando Deezer no tiene la edición. Sin clave, con validación."""
+    try:
+        query = urllib.parse.urlencode({"term": "%s %s" % (artist, title),
+                                        "entity": "song", "limit": 3})
+        with urllib.request.urlopen(
+                urllib.request.Request("https://itunes.apple.com/search?" + query,
+                                       headers={"User-Agent": "blob-music/0.1"}),
+                timeout=4) as response:
+            payload = json.load(response)
+        want_title = normalizeish(title)
+        want_artist = normalizeish(artist)
+        for result in payload.get("results") or []:
+            got_title = normalizeish(result.get("trackName"))
+            got_artist = normalizeish(result.get("artistName"))
+            if want_title and want_title not in got_title and got_title not in want_title:
+                continue
+            if want_artist and want_artist not in got_artist and got_artist not in want_artist:
+                continue
+            raw = result.get("artworkUrl100") or ""
+            if raw:
+                return raw.replace("100x100bb", "600x600bb")
+    except Exception:
+        pass
+    return None
+
+
+def cover_art(artist, title):
+    """Deezer primero; iTunes después; si no, el placeholder de iniciales."""
+    key = (artist.lower() + "|" + title.lower())
+    if key in _art_cache:
+        return _art_cache[key]
+    art = deezer_art(artist, title) or itunes_art(artist, title)
     _art_cache[key] = art
     global _art_dirty
     _art_dirty += 1
@@ -186,7 +225,7 @@ def with_art(items, budget=1.5):
     if not missing:
         return items
     pool = ThreadPoolExecutor(max_workers=12)
-    futures = {pool.submit(deezer_art, item.get("artist") or "", item.get("name") or ""): item
+    futures = {pool.submit(cover_art, item.get("artist") or "", item.get("name") or ""): item
                for item in missing}
     try:
         for future in as_completed(futures, timeout=max(budget, 0.1)):
@@ -281,7 +320,7 @@ def meta(key, raw_id):
                    track.get("name") or title,
                    (album.get("image") if isinstance(album.get("image"), list) else None))
     if not item.get("poster"):
-        art = deezer_art(item.get("artist") or artist, item["name"])
+        art = cover_art(item.get("artist") or artist, item["name"])
         if art:
             item["poster"] = art
     if track.get("duration"):
