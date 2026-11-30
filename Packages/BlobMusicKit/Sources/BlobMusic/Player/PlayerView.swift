@@ -1,4 +1,5 @@
 import SwiftUI
+import Core
 
 /// Pantalla del reproductor. Comparte márgenes y ancho con el resto de
 /// secciones (y con el dock) para que el rail no desplace el contenido.
@@ -11,7 +12,14 @@ struct PlayerView: View {
       modePicker
       Group {
         switch model.mode {
-        case .art: CoverStage()
+        case .art:
+          ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 20) {
+              CoverStage().frame(height: 430)
+              infoShelves
+            }
+            .padding(.bottom, 12)
+          }
         case .queue: queueList
         default: CoverStage()
         }
@@ -56,6 +64,48 @@ struct PlayerView: View {
       Spacer()
     }
     .padding(.top, 10)
+  }
+
+  @ViewBuilder
+  private var infoShelves: some View {
+    if !model.trackAlbum.isEmpty {
+      infoShelf("Del álbum", model.trackAlbum)
+    }
+    if !model.trackSimilar.isEmpty {
+      infoShelf("Recomendado", model.trackSimilar)
+    }
+  }
+
+  private func infoShelf(_ title: String, _ items: [PluginItems.Item]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(alignment: .top, spacing: 12) {
+          ForEach(items) { item in
+            Button {
+              Task { await model.open(item, pluginId: model.selectedPluginId) }
+            } label: {
+              VStack(alignment: .leading, spacing: 5) {
+                CoverImage(url: item.poster.flatMap(URL.init(string:)), size: 92,
+                           cornerRadius: 9, seed: item.name)
+                Text(item.name)
+                  .font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+                Text(item.album ?? item.artist ?? "")
+                  .font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1)
+              }
+              .frame(width: 92)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(.vertical, 2)
+      }
+      .defaultScrollAnchor(.leading)
+    }
+    .frame(maxWidth: 720)
   }
 
   private var queueList: some View {

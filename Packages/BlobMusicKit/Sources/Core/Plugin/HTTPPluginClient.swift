@@ -31,6 +31,15 @@ public struct HTTPPluginClient: PluginClient {
                   timeout: streamTimeout)
   }
 
+  public func catalog(from target: PluginTarget, type: String, id: String,
+                      extra key: String, value: String,
+                      timeout: TimeInterval? = nil) async throws -> PluginItems {
+    try await get(PluginItems.self,
+                  PluginRequest.catalogExtra(target.base, type: type, id: id,
+                                             key: key, value: value),
+                  target, timeout: timeout)
+  }
+
   public func meta(from target: PluginTarget, type: String,
                    id: String) async throws -> PluginItems.Item? {
     struct Envelope: Decodable { let meta: PluginItems.Item? }

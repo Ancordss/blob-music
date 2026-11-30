@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// Barra de progreso fina, sin barras de onda: una línea que se llena y un
-/// punto que se agranda al pasar o arrastrar. Coherente con el resto (cristal
-/// y tinte por pista).
 /// Estado propio del gesto: este toolchain no trae el macro `@State`, así que
 /// se usa un `ObservableObject` mínimo como en el resto de la app.
 private final class ScrubState: ObservableObject {
@@ -11,34 +8,40 @@ private final class ScrubState: ObservableObject {
   @Published var dragRatio: Double?
 }
 
+/// Barra de progreso: línea fina que se llena con el tinte de la portada y un
+/// punto que solo aparece al pasar o arrastrar. Sin barras de onda.
 struct WaveformScrubber: View {
   @EnvironmentObject private var model: AppModel
   @StateObject private var state = ScrubState()
 
   var body: some View {
-    VStack(spacing: 8) {
+    VStack(spacing: 6) {
       GeometryReader { geometry in
         let width = max(geometry.size.width, 1)
         let ratio = state.dragRatio ?? progress
-        let knob: CGFloat = state.dragging ? 13 : (state.hover ? 11 : 8)
+        let height: CGFloat = state.dragging ? 6 : (state.hover ? 5 : 4)
+        let knob: CGFloat = state.dragging ? 14 : 11
 
         ZStack(alignment: .leading) {
           Capsule()
-            .fill(.white.opacity(0.12))
-            .frame(height: 4)
+            .fill(.white.opacity(0.10))
+            .frame(height: height)
 
           Capsule()
-            .fill(LinearGradient(colors: [model.currentTint, .white.opacity(0.92)],
+            .fill(LinearGradient(colors: [model.currentTint, model.currentTint.opacity(0.65)],
                                  startPoint: .leading, endPoint: .trailing))
-            .frame(width: max(4, width * ratio), height: 4)
+            .frame(width: max(height, width * ratio), height: height)
+            .shadow(color: model.currentTint.opacity(0.55), radius: 8, y: 1)
 
-          Circle()
-            .fill(.white)
-            .frame(width: knob, height: knob)
-            .shadow(color: model.currentTint.opacity(0.9), radius: 10)
-            .offset(x: min(max(width * ratio - knob / 2, 0), width - knob))
+          if state.hover || state.dragging {
+            Circle()
+              .fill(.white)
+              .frame(width: knob, height: knob)
+              .shadow(color: .black.opacity(0.35), radius: 5)
+              .offset(x: min(max(width * ratio - knob / 2, 0), width - knob))
+          }
         }
-        .frame(height: 22)
+        .frame(height: 26)
         .contentShape(Rectangle())
         .onHover { state.hover = $0 }
         .gesture(
@@ -54,10 +57,10 @@ struct WaveformScrubber: View {
               if model.durationMs > 0 { model.seek(to: target) }
             }
         )
-        .animation(.easeOut(duration: 0.15), value: state.dragging)
-        .animation(.easeOut(duration: 0.15), value: state.hover)
+        .animation(.easeOut(duration: 0.16), value: state.dragging)
+        .animation(.easeOut(duration: 0.16), value: state.hover)
       }
-      .frame(height: 22)
+      .frame(height: 26)
       .frame(maxWidth: 560)
 
       HStack {
@@ -67,8 +70,8 @@ struct WaveformScrubber: View {
              ? "-" + Self.time(max(0, model.durationMs - model.positionMs))
              : "0:00")
       }
-      .font(.system(size: 11).monospacedDigit())
-      .foregroundStyle(.tertiary)
+      .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+      .foregroundStyle(.secondary.opacity(0.75))
       .frame(maxWidth: 560)
     }
   }

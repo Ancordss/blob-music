@@ -139,6 +139,11 @@ final class AppModel: ObservableObject {
   @Published var artistAlbums: [PluginItems.Item] = []
   @Published var artistLoading = false
 
+  // Información de la pista en el reproductor
+  @Published var trackAlbum: [PluginItems.Item] = []
+  @Published var trackSimilar: [PluginItems.Item] = []
+  private var infoToken = 0
+
   // Reproductor
   @Published var mode: PlayerMode = .art
   @Published var nowTitle = "Sin reproducción"
@@ -582,6 +587,33 @@ final class AppModel: ObservableObject {
     }
     nav = .player
     showStreams = false
+    loadTrackInfo()
+  }
+
+  /// "Del álbum" y "Recomendado" para el reproductor; los sirve el catálogo
+  /// del plugin que publicó la pista.
+  private func loadTrackInfo() {
+    trackAlbum = []
+    trackSimilar = []
+    guard let item = selected,
+          let pluginId = selectedPluginId,
+          let plugin = registry.all.first(where: { $0.id == pluginId }) else { return }
+    infoToken += 1
+    let token = infoToken
+    let target = PluginTarget(plugin: plugin)
+    Task {
+      async let album = try? await client.catalog(from: target, type: "track",
+                                                  id: "albumfortrack", extra: "track",
+                                                  value: item.id, timeout: 20)
+      async let similar = try? await client.catalog(from: target, type: "track",
+                                                    id: "similar", extra: "track",
+                                                    value: item.id, timeout: 20)
+      let albumItems = (await album)?.items ?? []
+      let similarItems = (await similar)?.items ?? []
+      guard token == infoToken else { return }
+      trackAlbum = albumItems.filter { $0.id != item.id }
+      trackSimilar = similarItems
+    }
   }
 
   func openRecent(_ played: PlayedTrack) async {

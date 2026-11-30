@@ -120,6 +120,10 @@ MANIFEST = {
          "extra": [{"name": "search", "isRequired": True}]},
         {"type": "artist", "id": "search", "name": "Buscar artistas",
          "extra": [{"name": "search", "isRequired": True}]},
+        {"type": "track", "id": "albumfortrack", "name": "Del álbum",
+         "extra": [{"name": "track", "isRequired": True}]},
+        {"type": "track", "id": "similar", "name": "Recomendado",
+         "extra": [{"name": "track", "isRequired": True}]},
         {"type": "track", "id": "artisttracks", "name": "Pistas del artista",
          "extra": [{"name": "artist", "isRequired": True}]},
         {"type": "album", "id": "artistalbums", "name": "Álbumes del artista",
@@ -520,6 +524,50 @@ def top_albums(key, artists_limit=8, per_artist=4):
     return decorate_album_art(items)
 
 
+def decode_track(raw):
+    token = raw.removeprefix("lastfm:")
+    try:
+        artist, title = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode().split("|", 1)
+        return artist.strip(), title.strip()
+    except Exception:
+        return None, None
+
+
+def album_for_track(key, raw_track):
+    """Las demás pistas del álbum al que pertenece una canción."""
+    artist, title = decode_track(raw_track)
+    if not title:
+        return []
+    try:
+        info = api(key, "track.getinfo", artist=artist, track=title).get("track") or {}
+        raw_album = info.get("album") if isinstance(info, dict) else None
+        album = raw_album.get("title") if isinstance(raw_album, dict) else raw_album
+    except Exception:
+        album = None
+    if not album:
+        return []
+    return album_tracks(key, encode_album(artist or "", album))
+
+
+def similar_tracks(key, raw_track, limit=10):
+    artist, title = decode_track(raw_track)
+    if not title:
+        return []
+    try:
+        payload = api(key, "track.getsimilar", artist=artist, track=title, limit=limit)
+        tracks = ((payload.get("similartracks") or {}).get("track") or [])
+    except Exception:
+        tracks = []
+    items = []
+    for track in tracks:
+        name = track.get("name")
+        raw_artist = track.get("artist")
+        who = (raw_artist.get("name") if isinstance(raw_artist, dict) else raw_artist) or artist or "?"
+        if name:
+            items.append(as_item(who, name))
+    return with_art(items)
+
+
 def album_tracks(key, raw_album):
     artist, album = decode_album(raw_album)
     if not album:
@@ -684,6 +732,13 @@ class Handler(BaseHTTPRequestHandler):
                     if not value:
                         return self._json({"metas": []})
                     return self._json({"metas": album_tracks(key, value)})
+                if catalog_id in ("albumfortrack", "similar"):
+                    value = extra.split("=", 1)[1] if "=" in extra else ""
+                    if not value:
+                        return self._json({"metas": []})
+                    if catalog_id == "similar":
+                        return self._json({"metas": similar_tracks(key, value)})
+                    return self._json({"metas": album_for_track(key, value)})
                 if catalog_id == "artisttracks":
                     value = extra.split("=", 1)[1] if "=" in extra else ""
                     if not value:

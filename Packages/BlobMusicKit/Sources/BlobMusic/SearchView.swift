@@ -8,6 +8,14 @@ struct SearchView: View {
   @EnvironmentObject private var model: AppModel
   @FocusState private var searchFocused: Bool
 
+  private static func title(for type: String) -> String {
+    switch type {
+    case "album": return "ÁLBUMES"
+    case "artist": return "ARTISTAS"
+    default: return "CANCIONES"
+    }
+  }
+
   var body: some View {
     ScrollView {
       ContentColumn(spacing: 22) {
@@ -38,9 +46,18 @@ struct SearchView: View {
                 .font(.system(size: 10)).foregroundStyle(.tertiary)
               Spacer()
             }
-            ForEach(group.items) { item in
-              MediaRow(item: item, pluginId: group.pluginId)
-              Divider().opacity(0.4)
+            ForEach(["track", "album", "artist"], id: \.self) { type in
+              let items = group.items.filter { $0.type == type }
+              if !items.isEmpty {
+                Text(Self.title(for: type))
+                  .font(.system(size: 10, weight: .semibold))
+                  .foregroundStyle(.tertiary)
+                  .padding(.top, 6)
+                ForEach(items) { item in
+                  MediaRow(item: item, pluginId: group.pluginId)
+                  Divider().opacity(0.4)
+                }
+              }
             }
           }
           .card()

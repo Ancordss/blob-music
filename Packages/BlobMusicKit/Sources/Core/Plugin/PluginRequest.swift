@@ -24,6 +24,12 @@ public enum PluginRequest {
     path(base, ["catalog", type, id, "search=\(query).json"])
   }
 
+  /// `/catalog/{type}/{id}/{extra}.json` con un extra con nombre.
+  public static func catalogExtra(_ base: URL, type: String, id: String,
+                                  key: String, value: String) -> URL {
+    path(base, ["catalog", type, id, "\(key)=\(value).json"])
+  }
+
   public static func meta(_ base: URL, type: String, id: String) -> URL {
     path(base, ["meta", type, "\(id).json"])
   }
