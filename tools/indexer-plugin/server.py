@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -228,6 +229,20 @@ def torbox(key, method, path, params=None, fields=None, timeout=10):
     return status, payload
 
 
+def trigger_background_add(key, info_hash):
+    """Añade el torrent sin esperar: con el plan de pago estará listo luego."""
+    def worker():
+        try:
+            torbox(key, "POST", "torrents/createtorrent", fields={
+                "magnet": "magnet:?xt=urn:btih:" + info_hash,
+                "seed": "3",
+            })
+        except Exception as error:
+            sys.stderr.write("[indexer] add %s: %s\n" % (info_hash[:8], error))
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
 def add_cached(key, info_hash):
     """Devuelve torrent_id solo si ya está cacheado (respuesta en segundos)."""
     status, payload = torbox(key, "POST", "torrents/createtorrent", fields={
@@ -300,6 +315,16 @@ def resolve_torrent(key, torrent, artist, title, deadline):
         return []
     torrent_id = add_cached(key, torrent["infoHash"])
     if not torrent_id:
+        # No está cacheado: solo se ofrece si el nombre del release contiene la
+        # pista. Un álbum sin caché no se puede verificar sin descargarlo.
+        if normalize(title) and normalize(title) in normalize(torrent["name"]):
+            trigger_background_add(key, torrent["infoHash"])
+            return [{
+                "infoHash": torrent["infoHash"],
+                "name": "TorBox",
+                "title": "preparando en TorBox · " + torrent["name"][:80],
+                "behaviorHints": {"filename": torrent["name"]},
+            }]
         return []
 
     files = torrent_files(key, torrent_id)
@@ -359,7 +384,17 @@ def streams_for(raw_id, key, deadline):
             if current is None or result["seeders"] > current["seeders"]:
                 merged[result["infoHash"]] = result
 
-    ranked = sorted(merged.values(), key=lambda r: r["seeders"], reverse=True)[:MAX_TORRENTS]
+    artist_norm = normalize(artist)
+    title_norm = normalize(title)
+
+    # torrents-csv es difuso: "Adela" trae un documental de 1978 y un libro de
+    # ética. Solo pasan los releases cuyo nombre contiene al artista.
+    plausible = [r for r in merged.values()
+                 if not artist_norm or artist_norm in normalize(r["name"])]
+    if not plausible:
+        return []
+
+    ranked = sorted(plausible, key=lambda r: r["seeders"], reverse=True)[:MAX_TORRENTS]
 
     if not key:
         # Sin debrid solo se puede listar el hash, nunca reproducir.
@@ -380,14 +415,9 @@ def streams_for(raw_id, key, deadline):
             except Exception as error:
                 sys.stderr.write("[indexer] resolve: %s\n" % error)
 
-    # El plan sin cachear es lento: se avisa en lugar de dejar la hoja vacía.
+    # Sin coincidencia de archivo no se inventan fuentes: mejor vacío y honesto.
     if not streams:
-        return [{
-            "infoHash": result["infoHash"],
-            "name": "TorBox",
-            "title": "no está cacheado · " + result["name"][:90],
-            "behaviorHints": {"filename": result["name"]},
-        } for result in ranked[:2]]
+        return []
 
     streams.sort(key=lambda s: (
         0 if (s.get("quality") or {}).get("codec") == "flac" else 1,

@@ -39,11 +39,12 @@ struct StreamSheet: View {
               .font(.system(size: 9)).frame(width: 24, height: 24)
               .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 2) {
-              Text(candidate.label).font(.system(size: 12.5))
+              Text(candidate.entry.title ?? candidate.label)
+                .font(.system(size: 12.5)).lineLimit(2)
               Text(candidate.entry.url.map(Self.withoutQuery) ?? candidate.entry.infoHash ?? "—")
                 .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
-              if !playable {
-                Text("torrent sin resolver: el plugin debe entregar la URL (configura su debrid en Ajustes)")
+              if !playable && candidate.entry.title == nil {
+                Text("sin URL: el plugin debe resolverla con su debrid (Ajustes → Plugins)")
                   .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.9)).lineLimit(1)
               }
             }
@@ -56,6 +57,7 @@ struct StreamSheet: View {
               Image(systemName: "play.fill").font(.system(size: 11))
             }
             .buttonStyle(.borderedProminent)
+            .disabled(!playable)
             .disabled(!playable)
           }
           .padding(10)
