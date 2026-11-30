@@ -2,47 +2,50 @@
 
 > **For agentic workers:** REQUIRED: Use subagent-driven-development (if subagents available) or executing-plans. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** una app macOS que reproduce audio local por HAL directo o por AVAudioEngine, mantiene una cola con fallback entre fuentes, y expone la UI editorial con el inspector de fuentes.
+**Goal:** una app macOS que escanea una carpeta real, reproduce por HAL directo o por AVAudioEngine, mantiene la cola con fallback entre fuentes y expone la UI editorial con el inspector de fuentes.
 
-**Architecture:** `Playback` añade el protocolo `Transport`, dos implementaciones (`HALOutput` bit-perfect, `EngineOutput` procesado) y `PlaybackController`, que es el único que decide backend, fallback y avance de cola. `App` es SwiftUI puro y solo consume `Candidate`s ya resueltos por `Core`.
+**Architecture:** `Playback` añade `Transport`, `HALOutput`, `EngineOutput` y `PlaybackController`. La UI no tiene datos de mentira: `AppModel` escanea `~/Music/blob-music`, construye `QueueItem`s desde los tags, y todo lo que muestra sale de `Resolver` o del `Transport` activo.
 
 **Tech Stack:** Swift 6.0, macOS 14+, SwiftUI, AudioToolbox/CoreAudio, AVFoundation, Swift Testing, XcodeGen.
 
-**Contrato heredado del Plan 1:** `Candidate(source:capabilities:isBitPerfect:)`, `TransportCapabilities`, `Resolver.resolve(identityId:sources:ladder:overrides:env:)`, `QualityLadder.position(of:)`.
+**Contrato del Plan 1:** `Candidate(source:capabilities:isBitPerfect:)`, `TransportCapabilities`, `Source`, `TrackIdentity`, `Resolver.resolve(identityId:sources:ladder:overrides:env:)`, `QualityLadder.position(of:)`, `LocalScanner.scan(_:) -> ScanResult`.
+
+**Diferido a propósito:** gapless y crossfade no se anuncian como capacidad en M2. Anunciar `gapless` sin implementarlo haría que la UI mintiera, que es exactamente lo que el ADR 0002 prohíbe.
 
 ## Prerrequisitos
 
-- Xcode 16+ instalado y seleccionado (`sudo xcode-select -s /Applications/Xcode.app`). Sin Xcode no existen SwiftUI, Swift Testing ni el macro `@Model`.
-- Plan 1 completado: `swift test --package-path Packages/BlobMusicKit` en verde.
-- Para el gate final: un dispositivo de salida real y un FLAC 24/96.
+- Xcode 16+ (`sudo xcode-select -s /Applications/Xcode.app`).
+- Plan 1 completo y en verde.
+- Un dispositivo de salida real y al menos dos FLAC para el gate.
 
 ---
 
 ## Chunk 1: Targets
 
-### Task 1: Target `Playback` y app
+### Task 1: `Playback` y app
 
 **Files:**
 - Modify: `Packages/BlobMusicKit/Package.swift`
 - Create: `Packages/BlobMusicKit/Sources/Playback/Transport.swift`
+- Create: `Packages/BlobMusicKit/Sources/Playback/FakeTransport.swift`
 - Create: `Packages/BlobMusicKit/Tests/PlaybackTests/TransportTests.swift`
 - Create: `App/project.yml`
 - Create: `App/Sources/BlobMusicApp.swift`
 
-- [ ] **Step 1: Añadir `Playback` al manifiesto**
+- [ ] **Step 1: Manifiesto**
 
-En `Package.swift`, dentro de `products` y `targets`:
+Añadir a `products`:
 
 ```swift
     .library(name: "Playback", targets: ["Playback"]),
 ```
 
+y a `targets`:
+
 ```swift
     .target(name: "Playback", dependencies: ["Core"]),
     .testTarget(name: "PlaybackTests", dependencies: ["Playback", "Core"]),
 ```
-
-`PlaybackTests` declara `Core` porque los tests construyen `Candidate`s.
 
 - [ ] **Step 2: Protocolo**
 
@@ -84,37 +87,57 @@ public protocol Transport: AnyObject, Sendable {
 }
 ```
 
-- [ ] **Step 3: Test que falla**
+- [ ] **Step 3: Test**
 
 `Tests/PlaybackTests/TransportTests.swift`:
 
 ```swift
+import Foundation
 import Testing
 import Core
 @testable import Playback
 
 @Suite("Transport")
 struct TransportTests {
+  private func candidate(_ tier: QualityTier) -> Candidate {
+    Candidate(source: Source(providerId: "local", providerRef: "/tmp/x.flac",
+                             tier: tier, method: .localFile),
+              capabilities: [.seek], isBitPerfect: false)
+  }
+
   @Test func fakeRejectsUndeclaredOperations() async {
     let transport = FakeTransport(capabilities: [.hostQueue])
-    await #expect(throws: TransportError.unsupported(.seek)) { try await transport.seek(to: 1) }
+    await #expect(throws: TransportError.unsupported(.seek)) {
+      try await transport.seek(to: 1)
+    }
     await #expect(throws: TransportError.unsupported(.setVolume)) {
       try await transport.setVolume(0.5)
     }
+  }
+
+  @Test func fakeAcceptsDeclaredOperations() async throws {
+    let transport = FakeTransport(capabilities: [.seek, .appVolume])
+    try await transport.load(candidate(QualityTier(codec: .flac, bitDepth: 24,
+                                                  sampleRateHz: 96_000, bitrateKbps: 0)),
+                             startAt: 10)
+    try await transport.seek(to: 500)
+    try await transport.setVolume(0.5)
+    #expect(await transport.positionMs == 500)
   }
 }
 ```
 
 - [ ] **Step 4: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Transport`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "TransportTests/"`
 Expected: error `cannot find 'FakeTransport' in scope`
 
-- [ ] **Step 5: Implementar el doble de prueba**
+- [ ] **Step 5: Implementar el doble**
 
 `Sources/Playback/FakeTransport.swift`:
 
 ```swift
+import Foundation
 import Core
 
 public final class FakeTransport: Transport, @unchecked Sendable {
@@ -142,7 +165,7 @@ public final class FakeTransport: Transport, @unchecked Sendable {
     continuation.yield(.position(ms: ms))
   }
 
-  public func play() async throws { continuation.yield(.position(ms: position)) }
+  public func play() async throws {}
   public func pause() async {}
 
   public func seek(to ms: Int) async throws {
@@ -163,10 +186,12 @@ public final class FakeTransport: Transport, @unchecked Sendable {
 
 - [ ] **Step 6: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Transport`
-Expected: `✔ Test run with 1 test passed`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "TransportTests/"`
+Expected: `✔ Test run with 2 tests passed`
 
-- [ ] **Step 7: Proyecto de la app**
+El filtro va anclado con `/` porque `--filter` es una regex sin anclar: `--filter Transport` también casaría `FakeTransport` de otras suites.
+
+- [ ] **Step 7: Proyecto**
 
 `App/project.yml`:
 
@@ -190,14 +215,10 @@ targets:
         CFBundleName: blob-music
         LSMinimumSystemVersion: "14.0"
     dependencies:
-      - package: BlobMusicKit
-        product: Core
-      - package: BlobMusicKit
-        product: Playback
-      - package: BlobMusicKit
-        product: Store
-      - package: BlobMusicKit
-        product: Providers
+      - { package: BlobMusicKit, product: Core }
+      - { package: BlobMusicKit, product: Playback }
+      - { package: BlobMusicKit, product: Store }
+      - { package: BlobMusicKit, product: Providers }
     settings:
       base:
         SWIFT_VERSION: "6.0"
@@ -212,9 +233,7 @@ schemes:
       config: Debug
 ```
 
-`CODE_SIGN_IDENTITY: "-"` evita el "requires a development team" sin Apple Developer Program. Para MusicKit (M4) habrá que firmar de verdad.
-
-- [ ] **Step 8: App mínima que arranca**
+- [ ] **Step 8: App mínima**
 
 `App/Sources/BlobMusicApp.swift`:
 
@@ -225,14 +244,13 @@ import SwiftUI
 struct BlobMusicApp: App {
   var body: some Scene {
     WindowGroup {
-      Text("blob-music")
-        .frame(minWidth: 1_100, minHeight: 700)
+      Text("blob-music").frame(minWidth: 1_100, minHeight: 700)
     }
   }
 }
 ```
 
-- [ ] **Step 9: Verificar build**
+- [ ] **Step 9: Verificar**
 
 ```bash
 brew install xcodegen
@@ -240,7 +258,7 @@ cd App && xcodegen generate
 xcodebuild -project BlobMusic.xcodeproj -scheme BlobMusic -destination 'platform=macOS' build
 ```
 
-Expected: `BUILD SUCCEEDED`. Si dice `does not contain a scheme named BlobMusic`, el bloque `schemes:` no se copió.
+Expected: `BUILD SUCCEEDED`.
 
 - [ ] **Step 10: Commit**
 
@@ -258,19 +276,19 @@ git add Packages App && git commit -m "feat(playback): transport protocol and ap
 - Create: `Packages/BlobMusicKit/Sources/Playback/EngineOutput.swift`
 - Test: `Packages/BlobMusicKit/Tests/PlaybackTests/EngineOutputTests.swift`
 
-- [ ] **Step 1: Test con un WAV generado**
+- [ ] **Step 1: Test**
 
 ```swift
+import Foundation
 import Testing
 import AVFoundation
 import Core
 @testable import Playback
 
-@Suite("EngineOutput")
+@Suite("EngineOutputTests")
 struct EngineOutputTests {
-  private func makeWav(seconds: Double) throws -> URL {
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent("\(UUID()).caf")
+  private func makeCAF(seconds: Double) throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).caf")
     let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
     let file = try AVAudioFile(forWriting: url, settings: format.settings,
                                commonFormat: .pcmFormatFloat32, interleaved: false)
@@ -290,7 +308,7 @@ struct EngineOutputTests {
   }
 
   @Test func seekMovesPositionForward() async throws {
-    let url = try makeWav(seconds: 2)
+    let url = try makeCAF(seconds: 2)
     let engine = EngineOutput()
     try await engine.load(candidate(url.path), startAt: 0)
     try await engine.seek(to: 500)
@@ -298,15 +316,8 @@ struct EngineOutputTests {
     await engine.stop()
   }
 
-  @Test func seekBeforeLoadThrows() async {
-    let engine = EngineOutput()
-    await #expect(throws: TransportError.playbackFailed("nada cargado")) {
-      try await engine.seek(to: 100)
-    }
-  }
-
-  @Test func stopEmitsStoppedNotEnded() async throws {
-    let url = try makeWav(seconds: 1)
+  @Test func stopEmitsStoppedAndNeverEnded() async throws {
+    let url = try makeCAF(seconds: 2)
     let engine = EngineOutput()
     try await engine.load(candidate(url.path), startAt: 0)
     await engine.stop()
@@ -315,14 +326,28 @@ struct EngineOutputTests {
       seen.append(event)
       if event == .stopped { break }
     }
-    #expect(seen.contains(.stopped))
-    #expect(!seen.contains(.ended))
+    #expect(seen == [.stopped])
+  }
+
+  @Test func seekDoesNotEmitEnded() async throws {
+    let url = try makeCAF(seconds: 2)
+    let engine = EngineOutput()
+    try await engine.load(candidate(url.path), startAt: 0)
+    try await engine.seek(to: 300)
+    try await Task.sleep(nanoseconds: 150_000_000)
+    var events: [TransportEvent] = []
+    for await event in engine.events {
+      events.append(event)
+      if events.count >= 3 { break }
+    }
+    #expect(!events.contains(.ended))
+    await engine.stop()
   }
 
   @Test func missingFileIsRejected() async {
     let engine = EngineOutput()
-    await #expect(throws: TransportError.fileMissing("/no/existe.flac")) {
-      try await engine.load(candidate("/no/existe.flac"), startAt: 0)
+    await #expect(throws: TransportError.fileMissing("/no/existe.caf")) {
+      try await engine.load(candidate("/no/existe.caf"), startAt: 0)
     }
   }
 }
@@ -330,7 +355,7 @@ struct EngineOutputTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter EngineOutput`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "EngineOutputTests/"`
 Expected: error `cannot find 'EngineOutput' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -338,12 +363,13 @@ Expected: error `cannot find 'EngineOutput' in scope`
 `Sources/Playback/EngineOutput.swift`:
 
 ```swift
+import Foundation
 import AVFoundation
 import Core
 
 public final class EngineOutput: Transport, @unchecked Sendable {
   public let capabilities: TransportCapabilities =
-    [.seek, .gapless, .appVolume, .equalizer, .crossfade, .hostQueue]
+    [.seek, .appVolume, .equalizer, .crossfade, .hostQueue]
   public var isBitPerfect: Bool { false }
 
   private let engine = AVAudioEngine()
@@ -351,7 +377,8 @@ public final class EngineOutput: Transport, @unchecked Sendable {
   private let equalizer = AVAudioUnitEQ(numberOfBands: 6)
   private var file: AVAudioFile?
   private var segmentStartMs = 0
-  private let chunkFrames: AVAudioFrameCount = 44_100
+  private var generation = 0
+  private var connected = false
 
   private let continuation: AsyncStream<TransportEvent>.Continuation
   public let events: AsyncStream<TransportEvent>
@@ -380,15 +407,17 @@ public final class EngineOutput: Transport, @unchecked Sendable {
     }
     let opened = try AVAudioFile(forReading: url)
     player.stop()
-    engine.stop()
+    if engine.isRunning { engine.stop() }
 
-    let format = opened.processingFormat
-    engine.connect(player, to: equalizer, format: format)
-    engine.connect(equalizer, to: engine.mainMixerNode, format: format)
-    try engine.start()
+    if !connected {
+      engine.connect(player, to: equalizer, format: opened.processingFormat)
+      engine.connect(equalizer, to: engine.mainMixerNode, format: opened.processingFormat)
+      connected = true
+    }
 
     file = opened
-    try schedule(from: ms)
+    try engine.start()
+    schedule(from: max(0, ms))
   }
 
   public func play() async throws {
@@ -403,7 +432,7 @@ public final class EngineOutput: Transport, @unchecked Sendable {
     guard capabilities.contains(.seek) else { throw TransportError.unsupported(.seek) }
     guard file != nil else { throw TransportError.playbackFailed("nada cargado") }
     player.stop()
-    try schedule(from: max(0, ms))
+    schedule(from: max(0, ms))
     player.play()
     continuation.yield(.position(ms: max(0, ms)))
   }
@@ -416,6 +445,7 @@ public final class EngineOutput: Transport, @unchecked Sendable {
   }
 
   public func stop() async {
+    generation += 1
     player.stop()
     engine.stop()
     file = nil
@@ -424,68 +454,64 @@ public final class EngineOutput: Transport, @unchecked Sendable {
 
   // MARK: - private
 
-  private func schedule(from ms: Int) throws {
+  /// Programa un segmento desde disco (sin buffer en memoria) y usa una
+  /// generación para que los completion handlers de un seek/stop previos
+  /// no puedan emitir `.ended`.
+  private func schedule(from ms: Int) {
     guard let file else { return }
+    generation += 1
+    let token = generation
     let rate = file.processingFormat.sampleRate
-    file.framePosition = AVAudioFramePosition(Double(ms) / 1000 * rate)
-    segmentStartMs = max(0, ms)
+    let startFrame = AVAudioFramePosition(Double(ms) / 1000 * rate)
+    segmentStartMs = ms
 
-    let remaining = file.length - file.framePosition
+    let remaining = file.length - startFrame
     guard remaining > 0 else {
       continuation.yield(.ended)
       return
     }
 
-    var framesLeft = AVAudioFrameCount(min(Int64(chunkFrames), remaining))
-    while framesLeft > 0 {
-      guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
-                                         frameCapacity: framesLeft) else { break }
-      try file.read(into: buffer, frameCount: framesLeft)
-      guard buffer.frameLength > 0 else { break }
-
-      let isLast = file.framePosition >= file.length
-      let signal = continuation
-      player.scheduleBuffer(buffer) {
-        if isLast { signal.yield(.ended) }
-      }
-      framesLeft = AVAudioFrameCount(min(Int64(chunkFrames),
-                                         max(0, file.length - file.framePosition)))
+    let signal = continuation
+    player.scheduleSegment(file, startingFrame: startFrame, frameCount: remaining, at: nil) {
+      guard token == self.generation else { return }
+      signal.yield(.ended)
     }
   }
 }
 ```
 
-Se programan bloques de ~1 s en vez de un buffer de todo el archivo: un FLAC de 5 min a 24/96 en un solo `AVAudioPCMBuffer` son ~230 MB.
+`scheduleSegment` lee del disco bajo demanda: no retiene el archivo en RAM, a diferencia de un `AVAudioPCMBuffer` con todo el resto.
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter EngineOutput`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "EngineOutputTests/"`
 Expected: `✔ Test run with 4 tests passed`
+
+Si `seekDoesNotEmitEnded` falla con `.ended`, el token de generación no se está comprobando y cada seek saltaría de pista.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add Packages && git commit -m "feat(playback): chunked AVAudioEngine transport"
+git add Packages && git commit -m "feat(playback): AVAudioEngine transport with generation-guarded segments"
 ```
 
 ---
 
 ## Chunk 3: Backend bit-perfect
 
-### Task 3: `AudioDevice` (hog mode y rate)
+### Task 3: `AudioDevice`
 
 **Files:**
 - Create: `Packages/BlobMusicKit/Sources/Playback/AudioDevice.swift`
 - Test: `Packages/BlobMusicKit/Tests/PlaybackTests/AudioDeviceTests.swift`
 
-- [ ] **Step 1: Test de la lógica pura**
+- [ ] **Step 1: Test**
 
 ```swift
 import Testing
-import Foundation
 @testable import Playback
 
-@Suite("AudioDevice")
+@Suite("AudioDeviceTests")
 struct AudioDeviceTests {
   @Test func nearestRatePicksClosest() {
     let rates: [Double] = [44_100, 48_000, 96_000]
@@ -493,29 +519,28 @@ struct AudioDeviceTests {
     #expect(AudioDevice.nearestRate(target: 44_100, among: rates) == 44_100)
   }
 
-  @Test func nearestRateWithEmptyListReturnsTarget() {
+  @Test func nearestRateWithNoRatesReturnsTarget() {
     #expect(AudioDevice.nearestRate(target: 48_000, among: []) == 48_000)
   }
 
-  @Test func nearestRateBreaksTiesDeterministically() {
-    let rates: [Double] = [48_000, 96_000]
-    #expect(AudioDevice.nearestRate(target: 72_000, among: rates) == 48_000)
+  @Test func nearestRateTieIsDeterministic() {
+    #expect(AudioDevice.nearestRate(target: 72_000, among: [48_000, 96_000]) == 48_000)
   }
 
-  @Test func bitPerfectRequiresExactRateAndFormat() {
+  @Test func verdictComparesRateThenFormat() {
     let file = Bits(bitDepth: 24, sampleRateHz: 96_000, isFloat: false, channels: 2)
     #expect(AudioDevice.verdict(file: file, device: file) == .bitPerfect)
-    let resampled = Bits(bitDepth: 24, sampleRateHz: 48_000, isFloat: false, channels: 2)
-    #expect(AudioDevice.verdict(file: file, device: resampled) == .resampled(from: 96_000, to: 48_000))
-    let float = Bits(bitDepth: 32, sampleRateHz: 96_000, isFloat: true, channels: 2)
-    #expect(AudioDevice.verdict(file: file, device: float) == .converted)
+    let lower = Bits(bitDepth: 24, sampleRateHz: 48_000, isFloat: false, channels: 2)
+    #expect(AudioDevice.verdict(file: file, device: lower) == .resampled(from: 96_000, to: 48_000))
+    let asFloat = Bits(bitDepth: 32, sampleRateHz: 96_000, isFloat: true, channels: 2)
+    #expect(AudioDevice.verdict(file: file, device: asFloat) == .converted)
   }
 }
 ```
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter AudioDevice`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "AudioDeviceTests/"`
 Expected: error `cannot find 'AudioDevice' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -523,6 +548,7 @@ Expected: error `cannot find 'AudioDevice' in scope`
 `Sources/Playback/AudioDevice.swift`:
 
 ```swift
+import Foundation
 import CoreAudio
 import Darwin
 
@@ -619,6 +645,22 @@ public enum AudioDevice {
                                       UInt32(MemoryLayout<Double>.size), &value) == noErr
   }
 
+  public static func deviceStreamFormat(_ device: AudioDeviceID) -> Bits? {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyStreamFormat,
+      mScope: kAudioDevicePropertyScopeOutput,
+      mElement: kAudioObjectPropertyElementMain)
+    var asbd = AudioStreamBasicDescription()
+    var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+    guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &asbd) == noErr else {
+      return nil
+    }
+    return Bits(bitDepth: Int(asbd.mBitsPerChannel),
+                sampleRateHz: Int(asbd.mSampleRate),
+                isFloat: asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+                channels: Int(asbd.mChannelsPerFrame))
+  }
+
   public static func availableRates(_ device: AudioDeviceID) -> [Double] {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
@@ -641,21 +683,21 @@ public enum AudioDevice {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter AudioDevice`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "AudioDeviceTests/"`
 Expected: `✔ Test run with 4 tests passed`
 
-- [ ] **Step 5: Spike de hardware (obligatorio antes de `HALOutput`)**
+- [ ] **Step 5: Spike de hardware**
 
-Crear `App/Sources/Spikes/HogModeSpike.swift` temporalmente y ejecutarlo desde la app:
+`App/Sources/Spikes/HogModeSpike.swift` (temporal, se borra al final del task):
 
 ```swift
-import CoreAudio
 import Playback
 
 enum HogModeSpike {
   static func run() {
     guard let device = AudioDevice.defaultOutputDevice() else { print("sin dispositivo"); return }
     print("rate antes:", AudioDevice.nominalSampleRate(device) ?? -1)
+    print("formato:", AudioDevice.deviceStreamFormat(device) as Any)
     print("hog:", AudioDevice.takeHogMode(device))
     print("rates:", AudioDevice.availableRates(device))
     print("set 96k:", AudioDevice.setNominalSampleRate(device, 96_000))
@@ -665,20 +707,20 @@ enum HogModeSpike {
 }
 ```
 
-Expected: `hog: true`, `set 96k: true`, `rate después: 96000.0`. Si `hog: false`, otro proceso tiene el dispositivo: cerrar apps de audio y repetir. **Si este spike falla, el bit-perfect no es alcanzable en este Mac y `HALOutput` se declara `isBitPerfect = false` siempre.**
-
-Documentar el resultado en `docs/spikes/hog-mode.md`:
+Llamarlo una vez desde `BlobMusicApp` con `onAppear`, mirar la consola y documentar en `docs/spikes/hog-mode.md`:
 
 ```md
-# Hog mode en <modelo de Mac>, macOS <versión>
-hog: true/false · set 96k: true/false · rate después: <valor>
+# Hog mode — <Mac>, macOS <versión>
+hog: <true|false> · set 96k: <true|false> · rate después: <valor>
 Conclusión: bit-perfect alcanzable / no alcanzable
 ```
+
+Si `hog: false`, cerrar apps de audio y repetir. Si sigue fallando, `HALOutput` siempre reportará `isBitPerfect = false` y la UI lo dirá; eso es un resultado válido, no un bloqueo.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add Packages docs/spikes && git commit -m "feat(playback): audio device layer and hardware spike"
+git add Packages docs/spikes && git commit -m "feat(playback): device layer, format inspection and hog-mode spike"
 ```
 
 ### Task 4: `HALOutput`
@@ -688,30 +730,30 @@ git add Packages docs/spikes && git commit -m "feat(playback): audio device laye
 - Create: `Packages/BlobMusicKit/Sources/Playback/HALOutput.swift`
 - Test: `Packages/BlobMusicKit/Tests/PlaybackTests/PCMRingTests.swift`
 
-- [ ] **Step 1: Test del ring buffer**
+- [ ] **Step 1: Test del ring**
 
 ```swift
 import Testing
 @testable import Playback
 
-@Suite("PCMRing")
+@Suite("PCMRingTests")
 struct PCMRingTests {
-  @Test func writeThenReadPreservesSamples() {
+  @Test func writeThenReadPreservesOrder() {
     let ring = PCMRing(capacity: 8)
     #expect(ring.write([1, 2, 3, 4]) == 4)
     #expect(ring.read(count: 4) == [1, 2, 3, 4])
     #expect(ring.read(count: 4).isEmpty)
   }
 
-  @Test func writeWrapsWithoutOverwritingUnreadSamples() {
+  @Test func writeDoesNotOverwriteUnreadSamples() {
     let ring = PCMRing(capacity: 4)
-    _ = ring.write([1, 2, 3])
+    #expect(ring.write([1, 2, 3]) == 3)
     _ = ring.read(count: 2)
     #expect(ring.write([4, 5, 6]) == 3)
     #expect(ring.read(count: 5) == [3, 4, 5, 6])
   }
 
-  @Test func availableReflectsPendingSamples() {
+  @Test func availableTracksPendingSamples() {
     let ring = PCMRing(capacity: 8)
     _ = ring.write([1, 2, 3])
     #expect(ring.available == 3)
@@ -723,7 +765,7 @@ struct PCMRingTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter PCMRing`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "PCMRingTests/"`
 Expected: error `cannot find 'PCMRing' in scope`
 
 - [ ] **Step 3: Implementar el ring**
@@ -733,8 +775,6 @@ Expected: error `cannot find 'PCMRing' in scope`
 ```swift
 import Foundation
 
-/// Buffer circular de floats intercalados, protegido por lock.
-/// El callback de render lee; un hilo productor escribe.
 public final class PCMRing: @unchecked Sendable {
   private var storage: [Float]
   private var readIndex = 0
@@ -746,14 +786,11 @@ public final class PCMRing: @unchecked Sendable {
     storage = [Float](repeating: 0, count: max(1, capacity))
   }
 
-  public var capacity: Int { storage.count }
-
   public var available: Int {
     lock.lock(); defer { lock.unlock() }
     return count
   }
 
-  /// Devuelve cuántos samples se escribieron realmente.
   @discardableResult
   public func write(_ samples: [Float]) -> Int {
     lock.lock(); defer { lock.unlock() }
@@ -767,7 +804,6 @@ public final class PCMRing: @unchecked Sendable {
     return written
   }
 
-  /// Devuelve hasta `count` samples; menos si no hay suficientes.
   public func read(count requested: Int) -> [Float] {
     lock.lock(); defer { lock.unlock() }
     let n = min(requested, count)
@@ -785,7 +821,7 @@ public final class PCMRing: @unchecked Sendable {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter PCMRing`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "PCMRingTests/"`
 Expected: `✔ Test run with 3 tests passed`
 
 - [ ] **Step 5: Implementar `HALOutput`**
@@ -793,13 +829,14 @@ Expected: `✔ Test run with 3 tests passed`
 `Sources/Playback/HALOutput.swift`:
 
 ```swift
+import Foundation
 import AVFoundation
 import AudioToolbox
 import CoreAudio
 import Core
 
 public final class HALOutput: Transport, @unchecked Sendable {
-  public let capabilities: TransportCapabilities = [.seek, .gapless, .rateMatch, .hostQueue]
+  public let capabilities: TransportCapabilities = [.seek, .rateMatch, .hostQueue]
   public private(set) var isBitPerfect = false
 
   private var unit: AudioUnit?
@@ -810,6 +847,7 @@ public final class HALOutput: Transport, @unchecked Sendable {
   private var segmentStartMs = 0
   private var channels = 2
   private var sampleRate: Double = 44_100
+  private var fileBits = Bits(bitDepth: 0, sampleRateHz: 0, isFloat: true, channels: 2)
 
   private let continuation: AsyncStream<TransportEvent>.Continuation
   public let events: AsyncStream<TransportEvent>
@@ -821,28 +859,28 @@ public final class HALOutput: Transport, @unchecked Sendable {
   }
 
   public var positionMs: Int { get async { segmentStartMs } }
-```
 
-El `positionMs` se actualiza desde el productor, que conoce los frames escritos:
-
-```swift
   public func load(_ candidate: Candidate, startAt ms: Int) async throws {
     let url = URL(fileURLWithPath: candidate.source.providerRef)
     guard FileManager.default.fileExists(atPath: url.path) else {
       throw TransportError.fileMissing(url.path)
     }
     await stop()
+
     let opened = try AVAudioFile(forReading: url)
     file = opened
     sampleRate = opened.processingFormat.sampleRate
     channels = Int(opened.processingFormat.channelCount)
+    fileBits = Bits(bitDepth: candidate.source.tier.bitDepth,
+                    sampleRateHz: candidate.source.tier.sampleRateHz,
+                    isFloat: false,
+                    channels: channels)
 
     guard let output = AudioDevice.defaultOutputDevice() else {
       throw TransportError.deviceRejected("sin dispositivo de salida")
     }
     device = output
     let gotHog = AudioDevice.takeHogMode(output)
-
     var rateOK = AudioDevice.setNominalSampleRate(output, sampleRate)
     if !rateOK {
       let fallback = AudioDevice.nearestRate(target: sampleRate,
@@ -850,23 +888,24 @@ El `positionMs` se actualiza desde el productor, que conoce los frames escritos:
       rateOK = AudioDevice.setNominalSampleRate(output, fallback)
       if rateOK { continuation.yield(.resampled(from: Int(sampleRate), to: Int(fallback))) }
     }
-    let actualRate = AudioDevice.nominalSampleRate(output) ?? sampleRate
-    let fileBits = Bits(bitDepth: 32, sampleRateHz: Int(sampleRate), isFloat: true, channels: channels)
-    let deviceBits = Bits(bitDepth: 32, sampleRateHz: Int(actualRate), isFloat: true, channels: channels)
-    isBitPerfect = gotHog && rateOK && AudioDevice.verdict(file: fileBits, device: deviceBits) == .bitPerfect
+
+    let deviceBits = AudioDevice.deviceStreamFormat(output)
+      ?? Bits(bitDepth: 0, sampleRateHz: Int(sampleRate), isFloat: true, channels: channels)
+    let verdict = AudioDevice.verdict(file: fileBits, device: deviceBits)
+    isBitPerfect = gotHog && rateOK && verdict == .bitPerfect
 
     try makeUnit()
     try startProducer(from: max(0, ms))
-    try startUnit()
+    guard AudioUnitInitialize(unit!) == noErr else {
+      throw TransportError.deviceRejected("no se pudo inicializar el AudioUnit")
+    }
   }
-```
 
-Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno convierte al formato entero del dispositivo. Por eso `isBitPerfect` solo es `true` cuando el rate coincide exactamente y el dispositivo aceptó el hog mode; si el dispositivo no acepta el formato, el flag queda `false` y la UI lo dice.
-
-```swift
   public func play() async throws {
     guard let unit else { throw TransportError.playbackFailed("nada cargado") }
-    AudioOutputUnitStart(unit)
+    guard AudioOutputUnitStart(unit) == noErr else {
+      throw TransportError.playbackFailed("no arrancó")
+    }
   }
 
   public func pause() async {
@@ -876,12 +915,10 @@ Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno con
   public func seek(to ms: Int) async throws {
     guard capabilities.contains(.seek) else { throw TransportError.unsupported(.seek) }
     guard let file else { throw TransportError.playbackFailed("nada cargado") }
-    await pause()
     producer?.cancel()
     ring = nil
     file.framePosition = AVAudioFramePosition(Double(ms) / 1000 * file.processingFormat.sampleRate)
     try startProducer(from: ms)
-    try await play()
   }
 
   public func setVolume(_ value: Float) async throws {
@@ -900,6 +937,7 @@ Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno con
     ring = nil
     file = nil
     if device != 0 { AudioDevice.releaseHogMode(device) }
+    device = 0
     isBitPerfect = false
     continuation.yield(.stopped)
   }
@@ -923,8 +961,8 @@ Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno con
 
     var deviceID = device
     guard AudioUnitSetProperty(created, kAudioOutputUnitProperty_CurrentDevice,
-                               kAudioUnitScope_Global, 0,
-                               &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
+                               kAudioUnitScope_Global, 0, &deviceID,
+                               UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
       throw TransportError.deviceRejected("HAL rechazó el dispositivo")
     }
 
@@ -945,9 +983,9 @@ Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno con
     }
 
     var callback = AURenderCallbackStruct(
-      inputProc: { refCon, _, _, _, frames, ioData in
-        guard let refCon, let ioData else { return noErr }
-        let output = Unmanaged<HALOutput>.fromOpaque(refCon).takeUnretainedValue()
+      inputProc: { inRefCon, _, _, _, frames, ioData in
+        guard let ioData else { return noErr }
+        let output = Unmanaged<HALOutput>.fromOpaque(inRefCon).takeUnretainedValue()
         return output.render(frames: frames, ioData: ioData)
       },
       inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
@@ -956,42 +994,30 @@ Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno con
                          UInt32(MemoryLayout<AURenderCallbackStruct>.size))
   }
 
-  private func startUnit() throws {
-    guard let unit else { return }
-    guard AudioUnitInitialize(unit) == noErr else {
-      throw TransportError.deviceRejected("no se pudo inicializar")
-    }
-    guard AudioOutputUnitStart(unit) == noErr else {
-      throw TransportError.playbackFailed("no arrancó")
-    }
-  }
-
   private func startProducer(from ms: Int) throws {
     guard let file else { return }
     segmentStartMs = ms
-    let ring = PCMRing(capacity: Int(sampleRate) * channels * 4)
+    let ring = PCMRing(capacity: Int(sampleRate) * channels * 2)
     self.ring = ring
     file.framePosition = AVAudioFramePosition(Double(ms) / 1000 * sampleRate)
 
     let signal = continuation
+    let channelCount = channels
     producer = Task.detached(priority: .userInitiated) {
       while !Task.isCancelled, file.framePosition < file.length {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
-                                            frameCapacity: 4096) else { break }
-        guard (try? file.read(into: buffer, frameCount: 4096)) != nil else { break }
-        guard buffer.frameLength > 0 else { break }
-        if let channelData = buffer.floatChannelData {
-          let n = Int(buffer.frameLength)
-          var interleaved = [Float](repeating: 0, count: n * Int(buffer.format.channelCount))
-          for frame in 0..<n {
-            for channel in 0..<Int(buffer.format.channelCount) {
-              interleaved[frame * Int(buffer.format.channelCount) + channel] =
-                channelData[channel][frame]
-            }
+                                           frameCapacity: 2048) else { break }
+        guard (try? file.read(into: buffer, frameCount: 2048)) != nil else { break }
+        guard buffer.frameLength > 0, let data = buffer.floatChannelData else { break }
+        let frames = Int(buffer.frameLength)
+        var interleaved = [Float](repeating: 0, count: frames * channelCount)
+        for frame in 0..<frames {
+          for channel in 0..<channelCount {
+            interleaved[frame * channelCount + channel] = data[channel][frame]
           }
-          while ring.write(interleaved) == 0 && !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 2_000_000)
-          }
+        }
+        while ring.write(interleaved) < interleaved.count && !Task.isCancelled {
+          try? await Task.sleep(nanoseconds: 2_000_000)
         }
       }
       if !Task.isCancelled { signal.yield(.ended) }
@@ -1002,8 +1028,7 @@ Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno con
                           ioData: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
     guard let ring else { return noErr }
     let buffers = UnsafeMutableAudioBufferListPointer(ioData)
-    let needed = Int(frames) * channels
-    let samples = ring.read(count: needed)
+    let samples = ring.read(count: Int(frames) * channels)
     guard !samples.isEmpty, let first = buffers.first,
           let target = first.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
     for i in 0..<samples.count { target[i] = samples[i] }
@@ -1013,22 +1038,21 @@ Nota honesta: `AVAudioFile` entrega PCM float32; el `AudioConverter` interno con
 }
 ```
 
-- [ ] **Step 6: Compilar y correr el smoke de hardware**
+`isBitPerfect` solo es `true` si se obtuvo hog mode, el dispositivo aceptó el rate exacto y el ASBD real del dispositivo coincide en rate/formato/canales con el archivo. Si algo no coincide, es `false` — la app nunca declara bit-perfect una ruta que convierte.
+
+- [ ] **Step 6: Verificar build y hardware**
 
 ```bash
 swift build --package-path Packages/BlobMusicKit
 cd App && xcodegen generate && xcodebuild -scheme BlobMusic -destination 'platform=macOS' build
 ```
 
-Expected: `BUILD SUCCEEDED`. Después, con un FLAC 24/96:
-1. Reproducir; en `Audio MIDI Setup` el dispositivo de salida debe mostrar 96000 Hz.
-2. `isBitPerfect` debe ser `true` solo si el rate cambió de verdad.
-3. Si el rate no se puede fijar, el evento `.resampled` debe aparecer y el badge debe decir `procesado`.
+Expected: `BUILD SUCCEEDED`. Con un FLAC 24/96, en `Audio MIDI Setup` el dispositivo debe pasar a 96000 Hz durante la reproducción; si no pasa, `isBitPerfect` debe ser `false`.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add Packages && git commit -m "feat(playback): HAL output with hog mode, rate matching and ring buffer"
+git add Packages && git commit -m "feat(playback): HAL output with hog mode, ASBD verdict and ring buffer"
 ```
 
 ---
@@ -1044,17 +1068,19 @@ git add Packages && git commit -m "feat(playback): HAL output with hog mode, rat
 - [ ] **Step 1: Test**
 
 ```swift
+import Foundation
 import Testing
 import Core
 @testable import Playback
 
-@Suite("PlaybackController")
+@MainActor
+@Suite("PlaybackControllerTests")
 struct PlaybackControllerTests {
   private let flac = QualityTier(codec: .flac, bitDepth: 24, sampleRateHz: 96_000, bitrateKbps: 0)
   private let aac = QualityTier(codec: .aac, bitDepth: 0, sampleRateHz: 44_100, bitrateKbps: 256)
 
-  private func item(_ id: UUID, _ sources: [Source]) -> QueueItem {
-    QueueItem(identity: TrackIdentity(id: id, title: "T", baseTitle: "t", edition: "",
+  private func item(_ sources: [Source]) -> QueueItem {
+    QueueItem(identity: TrackIdentity(id: UUID(), title: "T", baseTitle: "t", edition: "",
                                       artistCredit: "A", artistKey: "a", durationMs: 1000,
                                       isrc: nil, mbid: nil, confidence: 0),
               sources: sources)
@@ -1062,70 +1088,67 @@ struct PlaybackControllerTests {
 
   private func source(_ provider: String, _ ref: String, _ tier: QualityTier,
                       health: SourceHealth = .ok) -> Source {
-    Source(providerId: provider, providerRef: ref, tier: tier,
-           method: .localFile, health: health)
+    Source(providerId: provider, providerRef: ref, tier: tier, method: .localFile, health: health)
   }
 
-  @Test func fallsBackToNextCandidateOnFailure() async throws {
-    let failing = source("local", "/no/existe.flac", flac, health: .missing)
-    let ok = source("apple", "/tmp/ok.caf", aac)
-    let controller = PlaybackController(
-      transportFactory: { _ in FakeTransport(capabilities: [.seek, .hostQueue]) },
+  private func controller(_ factory: @escaping (ResolutionEnvironment.NativeBackend) -> Transport,
+                          providers: Set<String> = ["local", "apple"]) -> PlaybackController {
+    PlaybackController(
+      transportFactory: factory,
       environment: { backend in
-        ResolutionEnvironment(availableProviders: ["local", "apple"], authorizedProviders: ["apple"],
+        ResolutionEnvironment(availableProviders: providers, authorizedProviders: ["apple"],
                               nativeBackend: backend, isOffline: false)
       })
-    let chosen = try await controller.start(item(UUID(), [failing, ok]))
+  }
+
+  @Test func fallsBackToNextCandidate() async throws {
+    let failing = source("local", "/no/existe.flac", flac, health: .missing)
+    let ok = source("apple", "/tmp/ok.caf", aac)
+    let c = controller({ _ in FakeTransport(capabilities: [.seek, .hostQueue]) })
+    let chosen = try await c.start(item([failing, ok]))
     #expect(chosen.source.providerId == "apple")
   }
 
-  @Test func allCandidatesFailingMarksItemFailed() async {
-    let controller = PlaybackController(
-      transportFactory: { _ in FakeTransport(capabilities: [.hostQueue]) },
-      environment: { backend in
-        ResolutionEnvironment(availableProviders: [], authorizedProviders: [],
-                              nativeBackend: backend, isOffline: false)
-      })
+  @Test func emptyEnvironmentThrows() async {
+    let c = controller({ _ in FakeTransport(capabilities: [.hostQueue]) }, providers: [])
     await #expect(throws: TransportError.self) {
-      try await controller.start(item(UUID(), [source("local", "/x", flac)]))
+      try await c.start(item([source("local", "/a", flac)]))
     }
   }
 
-  @Test func nextAdvancesTheQueue() async throws {
-    let first = UUID(), second = UUID()
-    let controller = PlaybackController(
-      transportFactory: { _ in FakeTransport(capabilities: [.seek, .hostQueue]) },
-      environment: { backend in
-        ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
-                              nativeBackend: backend, isOffline: false)
-      })
-    try await controller.start(item(first, [source("local", "/a", flac)]))
-    try await controller.enqueue(item(second, [source("local", "/b", flac)]))
-    let chosen = try await controller.next()
-    #expect(chosen?.source.providerRef == "/b")
+  @Test func nextAdvancesAndStopsAtEnd() async throws {
+    let c = controller({ _ in FakeTransport(capabilities: [.seek, .hostQueue]) })
+    try await c.start(item([source("local", "/a", flac)]))
+    try await c.enqueue(item([source("local", "/b", flac)]))
+    #expect(try await c.next()?.source.providerRef == "/b")
+    #expect(try await c.next() == nil)
   }
 
-  @Test func dspToggleSwitchesBackend() async throws {
-    let controller = PlaybackController(
-      transportFactory: { backend in
-        backend == .bitPerfect ? FakeTransport(capabilities: [.rateMatch, .seek])
-                               : FakeTransport(capabilities: [.equalizer, .seek])
-      },
-      environment: { backend in
-        ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
-                              nativeBackend: backend, isOffline: false)
-      })
-    try await controller.start(item(UUID(), [source("local", "/a", flac)]))
-    #expect(controller.activeCapabilities.contains(.rateMatch))
-    controller.setDSPEnabled(true)
-    #expect(controller.activeCapabilities.contains(.equalizer))
+  @Test func enablingDSPReloadsWithNewBackend() async throws {
+    let c = controller({ backend in
+      backend == .bitPerfect
+        ? FakeTransport(capabilities: [.rateMatch, .seek])
+        : FakeTransport(capabilities: [.equalizer, .seek])
+    })
+    try await c.start(item([source("local", "/a", flac)]))
+    #expect(c.activeCapabilities.contains(.rateMatch))
+    try await c.setDSPEnabled(true)
+    #expect(c.activeCapabilities.contains(.equalizer))
+    #expect(c.activeCapabilities.contains(.rateMatch) == false)
+  }
+
+  @Test func stopClearsCurrent() async throws {
+    let c = controller({ _ in FakeTransport(capabilities: [.seek]) })
+    try await c.start(item([source("local", "/a", flac)]))
+    await c.stop()
+    #expect(c.current == nil)
   }
 }
 ```
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter PlaybackController`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "PlaybackControllerTests/"`
 Expected: error `cannot find 'PlaybackController' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -1157,7 +1180,6 @@ public final class PlaybackController {
   private let transportFactory: (ResolutionEnvironment.NativeBackend) -> Transport
   private let environment: (ResolutionEnvironment.NativeBackend) -> ResolutionEnvironment
   private let ladder: QualityLadder
-  private var overrides: [Override]
 
   private var queue: [QueueItem] = []
   private var cursor = 0
@@ -1167,31 +1189,22 @@ public final class PlaybackController {
   public private(set) var currentItem: QueueItem?
   public private(set) var lastError: TransportError?
   public private(set) var mode: Mode = .bitPerfect
+  public var overrides: [Override] = []
 
   public init(transportFactory: @escaping (ResolutionEnvironment.NativeBackend) -> Transport,
               environment: @escaping (ResolutionEnvironment.NativeBackend) -> ResolutionEnvironment,
-              ladder: QualityLadder = .standard,
-              overrides: [Override] = []) {
+              ladder: QualityLadder = .standard) {
     self.transportFactory = transportFactory
     self.environment = environment
     self.ladder = ladder
-    self.overrides = overrides
   }
 
-  public var activeCapabilities: TransportCapabilities {
-    transport?.capabilities ?? []
-  }
-
+  public var activeCapabilities: TransportCapabilities { transport?.capabilities ?? [] }
+  public var isBitPerfect: Bool { transport?.isBitPerfect ?? false }
   public var queueSnapshot: [QueueItem] { queue }
   public var cursorIndex: Int { cursor }
 
-  public func setDSPEnabled(_ enabled: Bool) {
-    mode = enabled ? .processed : .bitPerfect
-  }
-
-  public func enqueue(_ item: QueueItem) {
-    queue.append(item)
-  }
+  public func enqueue(_ item: QueueItem) { queue.append(item) }
 
   public func replaceQueue(_ items: [QueueItem], startAt index: Int = 0) {
     queue = items
@@ -1200,8 +1213,12 @@ public final class PlaybackController {
 
   @discardableResult
   public func start(_ item: QueueItem, at ms: Int = 0) async throws -> Candidate {
-    if queue.isEmpty || currentItem?.id != item.id { queue.append(item) }
-    cursor = queue.firstIndex(of: item) ?? 0
+    if let existing = queue.firstIndex(of: item) {
+      cursor = existing
+    } else {
+      queue.append(item)
+      cursor = queue.count - 1
+    }
     return try await load(item, at: ms)
   }
 
@@ -1222,15 +1239,23 @@ public final class PlaybackController {
   public func pause() async { await transport?.pause() }
   public func resume() async throws { try await transport?.play() }
 
-  public func seek(to ms: Int) async throws {
-    try await transport?.seek(to: ms)
-  }
+  public func seek(to ms: Int) async throws { try await transport?.seek(to: ms) }
+
+  public func positionMs() async -> Int { await transport?.positionMs ?? 0 }
 
   public func stop() async {
     await transport?.stop()
     transport = nil
     current = nil
     currentItem = nil
+  }
+
+  /// Cambiar de backend exige recargar: el transport anterior no sirve.
+  public func setDSPEnabled(_ enabled: Bool) async throws {
+    mode = enabled ? .processed : .bitPerfect
+    guard let item = currentItem else { return }
+    let position = await positionMs()
+    _ = try await load(item, at: position)
   }
 
   private func load(_ item: QueueItem, at ms: Int) async throws -> Candidate {
@@ -1260,20 +1285,27 @@ public final class PlaybackController {
           mode = .processed
           return try await load(item, at: ms)
         }
-        continue
       }
     }
 
-    lastError = lastFailure ?? .playbackFailed("todas las fuentes fallaron")
-    throw lastError!
+    let failure = lastFailure ?? .playbackFailed("todas las fuentes fallaron")
+    lastError = failure
+    throw failure
   }
 
   private func observe(_ transport: Transport) {
     Task { [weak self] in
       for await event in transport.events {
         guard let self else { return }
-        if case .ended = event, self.transport === transport {
+        switch event {
+        case .ended:
+          guard self.transport === transport else { continue }
           _ = try? await self.next()
+        case .failed(let error):
+          guard self.transport === transport else { continue }
+          self.lastError = error
+        case .position, .stopped, .resampled:
+          continue
         }
       }
     }
@@ -1281,110 +1313,30 @@ public final class PlaybackController {
 }
 ```
 
+`setDSPEnabled` recarga y espera; sin eso el test pasaría por accidente con el transport viejo.
+
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter PlaybackController`
-Expected: `✔ Test run with 4 tests passed`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "PlaybackControllerTests/"`
+Expected: `✔ Test run with 5 tests passed`
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add Packages && git commit -m "feat(playback): controller with fallback, queue and backend switching"
+git add Packages && git commit -m "feat(playback): controller with fallback, backend reload and queue"
 ```
 
 ---
 
 ## Chunk 5: UI
 
-### Task 6: Shell, álbum, inspector
+### Task 6: Modelo de app con datos reales
 
 **Files:**
 - Create: `App/Sources/AppModel.swift`
-- Create: `App/Sources/Shell/RootView.swift`
-- Create: `App/Sources/Shell/TopBar.swift`
-- Create: `App/Sources/Album/AlbumPage.swift`
-- Create: `App/Sources/Album/TrackRow.swift`
-- Create: `App/Sources/Inspector/SourceInspector.swift`
-- Create: `App/Sources/Shell/NowPlayingBar.swift`
-- Create: `App/Sources/Library/LibraryPage.swift`
-- Create: `App/Sources/Queue/QueueView.swift`
-- Create: `App/Sources/Fixtures/DemoAlbum.swift`
-- Modify: `App/Sources/BlobMusicApp.swift`
+- Create: `App/Sources/AppModel+Library.swift`
 
-Referencia visual: `docs/mockups/album-inspector.html` (medidas: inspector 352, artwork 264, fila 28, chip cápsula 10 pt).
-
-- [ ] **Step 1: Modelo de app**
-
-`App/Sources/Fixtures/DemoAlbum.swift`:
-
-```swift
-import Core
-
-struct DemoTrack: Identifiable, Hashable {
-  let id = UUID()
-  let title: String
-  let durationLabel: String
-  let sources: [DemoSource]
-
-  var best: DemoSource { sources.first! }
-}
-
-struct DemoSource: Identifiable, Hashable {
-  let id = UUID()
-  let providerId: String
-  let providerName: String
-  let tierLabel: String
-  let methodLabel: String
-  let isHighRes: Bool
-  let isLossy: Bool
-  let capabilities: [(String, Bool)]
-
-  static let flac24 = DemoSource(
-    providerId: "local", providerName: "Local", tierLabel: "FLAC 24/96",
-    methodLabel: "HAL · bit-perfect · gapless", isHighRes: true, isLossy: false,
-    capabilities: [("seek", true), ("gapless", true), ("rate match", true),
-                   ("volumen de app", false), ("EQ / crossfade", false),
-                   ("control de calidad", true)])
-
-  static let flac16 = DemoSource(
-    providerId: "local", providerName: "Local", tierLabel: "FLAC 16/44",
-    methodLabel: "HAL · bit-perfect · gapless", isHighRes: false, isLossy: false,
-    capabilities: [("seek", true), ("gapless", true), ("rate match", true),
-                   ("volumen de app", false), ("EQ / crossfade", false),
-                   ("control de calidad", true)])
-
-  static let alac24 = DemoSource(
-    providerId: "apple", providerName: "Apple Music", tierLabel: "ALAC 24/48",
-    methodLabel: "MusicKit · ApplicationMusicPlayer", isHighRes: true, isLossy: false,
-    capabilities: [("seek", true), ("gapless", false), ("rate match", false),
-                   ("volumen de app", false), ("EQ / crossfade", false),
-                   ("control de calidad", false)])
-
-  static let aac256 = DemoSource(
-    providerId: "apple", providerName: "Apple Music", tierLabel: "AAC 256*",
-    methodLabel: "MusicKit · ApplicationMusicPlayer", isHighRes: false, isLossy: true,
-    capabilities: [("seek", true), ("gapless", false), ("rate match", false),
-                   ("volumen de app", false), ("EQ / crossfade", false),
-                   ("control de calidad", false)])
-}
-
-enum DemoAlbum {
-  static let tracks: [DemoTrack] = [
-    DemoTrack(title: "Death on Two Legs", durationLabel: "3:43", sources: [.flac24, .alac24]),
-    DemoTrack(title: "Lazing on a Sunday Afternoon", durationLabel: "1:08", sources: [.flac24, .alac24]),
-    DemoTrack(title: "I'm in Love with My Car", durationLabel: "3:05", sources: [.alac24, .flac16]),
-    DemoTrack(title: "You're My Best Friend", durationLabel: "2:50", sources: [.flac24, .alac24]),
-    DemoTrack(title: "Sweet Lady", durationLabel: "4:03", sources: [.flac16]),
-    DemoTrack(title: "Seaside Rendezvous", durationLabel: "2:15", sources: [.alac24]),
-    DemoTrack(title: "Good Company", durationLabel: "3:23", sources: [.aac256]),
-    DemoTrack(title: "Bohemian Rhapsody", durationLabel: "5:54", sources: [.flac24, .alac24]),
-  ]
-}
-```
-
-Las fuentes ya vienen ordenadas por `QualityLadder` (24/96, 24/48, 16/44, AAC), que es la regla del resolver.
-
-- [ ] **Step 2: `AppModel`**
+- [ ] **Step 1: Modelo**
 
 `App/Sources/AppModel.swift`:
 
@@ -1401,73 +1353,279 @@ final class AppModel {
     case album = "Álbum", library = "Biblioteca", queue = "Cola"
   }
 
-  var section: NavSection = .album
-  var inspectorOpen = false
-  var inspected: DemoTrack?
-  var selectedProviderId: String?
-  var isPlaying = false
-  var nowTitle = "Bohemian Rhapsody — Queen"
-  var nowSubtitle = "FLAC 24/96 · Local · bit-perfect"
-  var badgeLabel = "FLAC 24/96"
-  var searchText = ""
-
-  let tracks = DemoAlbum.tracks
-  private(set) var pinned: [UUID: String] = [:]
-
-  func source(for track: DemoTrack) -> DemoSource {
-    if let id = pinned[track.id], let hit = track.sources.first(where: { $0.providerId == id }) {
-      return hit
-    }
-    return track.best
+  struct InspectorSource: Identifiable, Hashable {
+    let id: UUID
+    let providerId: String
+    let providerName: String
+    let tierLabel: String
+    let methodLabel: String
+    let isHighRes: Bool
+    let isLossy: Bool
+    let capabilities: [Capability]
+    let source: Source
   }
 
-  func openInspector(_ track: DemoTrack) {
-    inspected = track
-    selectedProviderId = source(for: track).providerId
+  struct Capability: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let enabled: Bool
+  }
+
+  var section: NavSection = .album
+  var inspectorOpen = false
+  var inspected: Int?
+  var selectedProviderId: String?
+  var searchText = ""
+
+  private(set) var items: [QueueItem] = []
+  private(set) var libraryPath: URL?
+  private(set) var errorMessage: String?
+  private(set) var isPlaying = false
+  var dspEnabled = false {
+    didSet { Task { try? await controller.setDSPEnabled(dspEnabled) } }
+  }
+
+  let controller: PlaybackController
+  private let overridesBox: Box = Box()
+
+  init(controller: PlaybackController) {
+    self.controller = controller
+  }
+
+  // MARK: - derivados
+
+  func candidate(_ item: QueueItem) -> Candidate? {
+    let env = ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
+                                    nativeBackend: dspEnabled ? .processed : .bitPerfect,
+                                    isOffline: false)
+    return Resolver.resolve(identityId: item.identity.id, sources: item.sources,
+                            ladder: .standard, overrides: overridesBox.value, env: env).first
+  }
+
+  func label(_ item: QueueItem) -> String {
+    guard let candidate = candidate(item) else { return "—" }
+    return candidate.source.tier.label
+  }
+
+  func inspectorSources(for item: QueueItem) -> [InspectorSource] {
+    let env = ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
+                                    nativeBackend: dspEnabled ? .processed : .bitPerfect,
+                                    isOffline: false)
+    return Resolver.resolve(identityId: item.identity.id, sources: item.sources,
+                            ladder: .standard, overrides: overridesBox.value, env: env)
+      .map { candidate in
+        InspectorSource(id: UUID(), providerId: candidate.source.providerId,
+                        providerName: "Local", tierLabel: candidate.source.tier.label,
+                        methodLabel: dspEnabled ? "AVAudioEngine · procesado" : "HAL · bit-perfect",
+                        isHighRes: candidate.source.tier.bitDepth >= 24,
+                        isLossy: !candidate.source.tier.isLossless,
+                        capabilities: Self.capabilities(for: candidate.capabilities),
+                        source: candidate.source)
+      }
+  }
+
+  static func capabilities(for caps: TransportCapabilities) -> [Capability] {
+    [("seek", caps.contains(.seek)), ("gapless", caps.contains(.gapless)),
+     ("rate match", caps.contains(.rateMatch)), ("volumen de app", caps.contains(.appVolume)),
+     ("EQ / crossfade", caps.contains(.equalizer)), ("cola propia", caps.contains(.hostQueue))]
+      .map { Capability(id: $0.0, name: $0.0, enabled: $0.1) }
+  }
+
+  var nowTitle: String {
+    guard let item = controller.currentItem else { return "—" }
+    return "\(item.identity.title) — \(item.identity.artistCredit)"
+  }
+
+  var badgeLabel: String { controller.current?.source.tier.label ?? "—" }
+
+  var subtitle: String {
+    guard let candidate = controller.current else { return "sin reproducción" }
+    let route = controller.isBitPerfect ? "bit-perfect" : (dspEnabled ? "procesado" : "sin hog mode")
+    return "\(candidate.source.tier.label) · Local · \(route)"
+  }
+
+  // MARK: - acciones
+
+  func play(_ index: Int) async {
+    guard items.indices.contains(index) else { return }
+    do {
+      _ = try await controller.start(items[index])
+      isPlaying = true
+      errorMessage = nil
+    } catch {
+      errorMessage = (error as? TransportError).map(String.init(describing:)) ?? "\(error)"
+      isPlaying = false
+    }
+  }
+
+  func togglePlay() async {
+    if isPlaying {
+      await controller.pause()
+      isPlaying = false
+    } else if controller.currentItem == nil {
+      await play(controller.cursorIndex)
+    } else {
+      try? await controller.resume()
+      isPlaying = true
+    }
+  }
+
+  func next() async {
+    do {
+      _ = try await controller.next()
+      isPlaying = controller.current != nil
+    } catch {
+      errorMessage = "\(error)"
+      isPlaying = false
+    }
+  }
+
+  func previous() async {
+    _ = try? await controller.previous()
+  }
+
+  func openInspector(_ index: Int) {
+    inspected = index
+    selectedProviderId = items.indices.contains(index) ? candidate(items[index])?.source.providerId : nil
     inspectorOpen = true
   }
 
-  func closeInspector() {
-    inspectorOpen = false
+  func closeInspector() { inspectorOpen = false }
+
+  func pin() {
+    guard let index = inspected, items.indices.contains(index),
+          let source = selectedSource else { return }
+    let override = Override(id: UUID(), identityId: items[index].identity.id,
+                            preferredProviderId: source.providerId,
+                            preferredSourceRef: source.source.providerRef,
+                            createdAt: Date(), deletedAt: nil)
+    overridesBox.value.removeAll { $0.identityId == override.identityId }
+    overridesBox.value.append(override)
+    controller.overrides = overridesBox.value
   }
 
-  func selectSource(_ source: DemoSource) {
-    selectedProviderId = source.providerId
+  var selectedSource: InspectorSource? {
+    guard let index = inspected, items.indices.contains(index) else { return nil }
+    let sources = inspectorSources(for: items[index])
+    return sources.first { $0.providerId == selectedProviderId } ?? sources.first
   }
+}
 
-  var selectedDemoSource: DemoSource? {
-    guard let inspected else { return nil }
-    return inspected.sources.first { $0.providerId == selectedProviderId } ?? inspected.best
-  }
-
-  func pinSelectedSource() {
-    guard let track = inspected, let source = selectedDemoSource else { return }
-    pinned[track.id] = source.providerId
-    nowTitle = "\(track.title) — Queen"
-    nowSubtitle = "\(source.tierLabel) · \(source.providerName) · \(source.methodLabel)"
-    badgeLabel = source.tierLabel
-  }
-
-  func togglePlay() { isPlaying.toggle() }
+/// Caja de referencia para mutar overrides desde `@Observable` sin exponer storage.
+final class Box {
+  var value: [Override] = []
 }
 ```
 
-- [ ] **Step 3: Shell**
+- [ ] **Step 2: Carga de la biblioteca**
+
+`App/Sources/AppModel+Library.swift`:
+
+```swift
+import Foundation
+import Core
+import Providers
+
+extension AppModel {
+  static var defaultLibrary: URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Music/blob-music", isDirectory: true)
+  }
+
+  func bootstrap() async {
+    libraryPath = Self.defaultLibrary
+    do {
+      try FileManager.default.createDirectory(at: Self.defaultLibrary,
+                                              withIntermediateDirectories: true)
+      let scan = try await Task.detached(priority: .userInitiated) {
+        try LocalScanner(reader: AVFileTagReader()).scan([Self.defaultLibrary])
+      }.value
+      items = scan.files.enumerated().map { index, file in
+        let identity = TrackIdentity(id: UUID(), title: file.tags.title,
+                                     baseTitle: EditionParser.parse(file.tags.title).baseTitle,
+                                     edition: EditionParser.parse(file.tags.title).edition,
+                                     artistCredit: file.tags.artist,
+                                     artistKey: ArtistKey.normalize(file.tags.artist),
+                                     durationMs: file.tags.durationMs,
+                                     isrc: nil, mbid: nil,
+                                     confidence: 0.5)
+        let source = Source(providerId: "local", providerRef: file.url.path,
+                            tier: file.tier, method: .localFile, health: .ok,
+                            isMeasured: file.isMeasured, lastVerifiedAt: Date())
+        _ = index
+        return QueueItem(identity: identity, sources: [source])
+      }
+      controller.replaceQueue(items, startAt: 0)
+      errorMessage = items.isEmpty ? "Carpeta vacía: copia audio en ~/Music/blob-music" : nil
+    } catch {
+      errorMessage = "No se pudo escanear: \(error)"
+    }
+  }
+}
+```
+
+`file.isMeasured` lo añade el Plan 1 al `ScannedFile`: `true` cuando el reader leyó el ASBD real del archivo.
+
+- [ ] **Step 3: Verificar compilación del modelo**
+
+```bash
+cd App && xcodegen generate && xcodebuild -scheme BlobMusic -destination 'platform=macOS' build
+```
+
+Expected: `BUILD SUCCEEDED`. Si falla en `Box`, es que `@Observable` no admite `let` de tipo clase: convertir `overridesBox` en `var` (no pasó en Swift 6.x).
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add App && git commit -m "feat(app): app model backed by scanner, resolver and controller"
+```
+
+### Task 7: Vistas
+
+**Files:**
+- Create: `App/Sources/Shell/RootView.swift`
+- Create: `App/Sources/Shell/TopBar.swift`
+- Create: `App/Sources/Shell/NowPlayingBar.swift`
+- Create: `App/Sources/Album/AlbumPage.swift`
+- Create: `App/Sources/Album/TrackRow.swift`
+- Create: `App/Sources/Inspector/SourceInspector.swift`
+- Create: `App/Sources/Library/LibraryPage.swift`
+- Create: `App/Sources/Queue/QueueView.swift`
+- Create: `App/Sources/Shell/EmptyState.swift`
+- Modify: `App/Sources/BlobMusicApp.swift`
+
+Referencia visual: `docs/mockups/album-inspector.html`. Medidas: inspector 352, artwork 264, chip cápsula de 10 pt, fila 28 pt.
+
+- [ ] **Step 1: App y shell**
 
 `App/Sources/BlobMusicApp.swift`:
 
 ```swift
 import SwiftUI
+import Playback
 
 @main
 struct BlobMusicApp: App {
-  @State private var model = AppModel()
+  @State private var model: AppModel
+
+  init() {
+    let controller = PlaybackController(
+      transportFactory: { backend in
+        backend == .bitPerfect ? HALOutput() : EngineOutput()
+      },
+      environment: { backend in
+        ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
+                              nativeBackend: backend, isOffline: false)
+      })
+    _model = State(initialValue: AppModel(controller: controller))
+  }
 
   var body: some Scene {
     WindowGroup {
       RootView()
         .environment(model)
         .frame(minWidth: 1_100, minHeight: 700)
+        .task { await model.bootstrap() }
     }
     .windowStyle(.hiddenTitleBar)
   }
@@ -1489,8 +1647,7 @@ struct RootView: View {
         TopBar()
         Divider()
         HStack(spacing: 0) {
-          content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          content.frame(maxWidth: .infinity, maxHeight: .infinity)
           if model.inspectorOpen && pushes {
             Divider()
             SourceInspector().frame(width: 352)
@@ -1504,11 +1661,8 @@ struct RootView: View {
           ZStack(alignment: .trailing) {
             Color.black.opacity(0.32).ignoresSafeArea()
               .onTapGesture { model.closeInspector() }
-            SourceInspector()
-              .frame(width: 352)
-              .background(.background)
+            SourceInspector().frame(width: 352).background(.background)
           }
-          .transition(.move(edge: .trailing))
         }
       }
       .animation(.easeOut(duration: 0.18), value: model.inspectorOpen)
@@ -1525,8 +1679,6 @@ struct RootView: View {
   }
 }
 ```
-
-- [ ] **Step 4: Top bar y barra inferior**
 
 `App/Sources/Shell/TopBar.swift`:
 
@@ -1550,12 +1702,15 @@ struct TopBar: View {
         .foregroundStyle(model.section == section ? .primary : .secondary)
       }
       Spacer()
-      TextField("Buscar en 4 fuentes…", text: Bindable(model).searchText)
+      TextField("Buscar…", text: Binding(get: { model.searchText },
+                                         set: { model.searchText = $0 }))
         .textFieldStyle(.roundedBorder)
         .frame(width: 260)
-      Button {
-        model.inspectorOpen.toggle()
-      } label: {
+      Toggle("DSP", isOn: Binding(get: { model.dspEnabled },
+                                  set: { model.dspEnabled = $0 }))
+        .toggleStyle(.switch)
+        .font(.system(size: 11))
+      Button { model.inspectorOpen.toggle() } label: {
         Image(systemName: "sidebar.trailing")
       }
       .buttonStyle(.plain)
@@ -1566,6 +1721,8 @@ struct TopBar: View {
   }
 }
 ```
+
+- [ ] **Step 2: Barra inferior**
 
 `App/Sources/Shell/NowPlayingBar.swift`:
 
@@ -1582,22 +1739,30 @@ struct NowPlayingBar: View {
           .frame(width: 42, height: 42)
         VStack(alignment: .leading, spacing: 2) {
           Text(model.nowTitle).font(.system(size: 12.5)).lineLimit(1)
-          Text(model.nowSubtitle).font(.system(size: 10.5))
+          Text(model.subtitle).font(.system(size: 10.5))
             .foregroundStyle(.secondary).lineLimit(1)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
 
       HStack(spacing: 14) {
-        Button { } label: { Image(systemName: "backward.end.fill") }
-          .keyboardShortcut(.leftArrow, modifiers: .command)
-        Button { model.togglePlay() } label: {
+        Button { Task { await model.previous() } } label: {
+          Image(systemName: "backward.end.fill")
+        }
+        .keyboardShortcut(.leftArrow, modifiers: .command)
+
+        Button { Task { await model.togglePlay() } } label: {
           Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
         }
         .keyboardShortcut(.space, modifiers: [])
-        Button { } label: { Image(systemName: "forward.end.fill") }
-          .keyboardShortcut(.rightArrow, modifiers: .command)
-        Slider(value: .constant(0.29)).frame(width: 220)
+
+        Button { Task { await model.next() } } label: {
+          Image(systemName: "forward.end.fill")
+        }
+        .keyboardShortcut(.rightArrow, modifiers: .command)
+
+        Text(model.errorMessage ?? "")
+          .font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1)
       }
       .buttonStyle(.plain)
       .frame(width: 360)
@@ -1608,7 +1773,8 @@ struct NowPlayingBar: View {
           .padding(.horizontal, 9).padding(.vertical, 3)
           .overlay(Capsule().strokeBorder(.tint))
           .foregroundStyle(.tint)
-        Text(model.nowSubtitle).font(.system(size: 9.5)).foregroundStyle(.secondary)
+        Text(model.controller.isBitPerfect ? "bit-perfect" : "procesado")
+          .font(.system(size: 9.5)).foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -1619,7 +1785,7 @@ struct NowPlayingBar: View {
 }
 ```
 
-- [ ] **Step 5: Álbum y filas**
+- [ ] **Step 3: Álbum**
 
 `App/Sources/Album/AlbumPage.swift`:
 
@@ -1633,12 +1799,13 @@ struct AlbumPage: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 26) {
         header
-        rows
-        Text("* el tier real no coincide con el pedido: lo decide el sistema, no la app.")
-          .font(.system(size: 10.5)).foregroundStyle(.secondary)
+        if model.items.isEmpty {
+          EmptyState(text: model.errorMessage ?? "Copia audio en ~/Music/blob-music")
+        } else {
+          rows
+        }
       }
-      .padding(.horizontal, 32)
-      .padding(.vertical, 32)
+      .padding(32)
     }
   }
 
@@ -1647,24 +1814,20 @@ struct AlbumPage: View {
       RoundedRectangle(cornerRadius: 3).strokeBorder(.quaternary)
         .frame(width: 264, height: 264)
       VStack(alignment: .leading, spacing: 8) {
-        Text("ÁLBUM · 1975").font(.system(size: 9.5)).tracking(1.4)
+        Text("CARPETA").font(.system(size: 9.5)).tracking(1.4)
           .foregroundStyle(.secondary)
-        Text("A Night at the Opera").font(.system(size: 40, design: .serif))
-        Text("Queen · 12 pistas · 43 min").font(.system(size: 12.5))
+        Text(model.libraryPath?.lastPathComponent ?? "blob-music")
+          .font(.system(size: 40, design: .serif))
+        Text("\(model.items.count) pistas").font(.system(size: 12.5))
           .foregroundStyle(.secondary)
         HStack(spacing: 10) {
-          Text("Mejor disponible").font(.system(size: 11.5)).foregroundStyle(.secondary)
-          Text("FLAC 24/96").font(.system(size: 10))
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .overlay(Capsule().strokeBorder(.tint)).foregroundStyle(.tint)
+          Button("Reproducir") { Task { await model.play(model.controller.cursorIndex) } }
+            .buttonStyle(.borderedProminent)
+          Button("Siguiente") { Task { await model.next() } }.buttonStyle(.bordered)
+          Button("Fuentes") { model.openInspector(model.controller.cursorIndex) }
+            .buttonStyle(.bordered)
         }
         .padding(.top, 8)
-        HStack(spacing: 10) {
-          Button("Reproducir") { model.togglePlay() }.buttonStyle(.borderedProminent)
-          Button("Aleatorio") { }.buttonStyle(.bordered)
-          Button("Fuentes") { model.inspectorOpen = true }.buttonStyle(.bordered)
-        }
-        .padding(.top, 6)
       }
     }
   }
@@ -1680,8 +1843,8 @@ struct AlbumPage: View {
       .font(.system(size: 9.5)).tracking(1.3).foregroundStyle(.secondary)
       .padding(.bottom, 8)
       Divider()
-      ForEach(Array(model.tracks.enumerated()), id: \.element.id) { index, track in
-        TrackRow(index: index, track: track)
+      ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+        TrackRow(index: index, item: item)
       }
     }
     .font(.system(size: 12.5))
@@ -1697,21 +1860,22 @@ import SwiftUI
 struct TrackRow: View {
   @Environment(AppModel.self) private var model
   let index: Int
-  let track: DemoTrack
+  let item: QueueItem
 
-  private var shown: DemoSource { model.source(for: track) }
+  private var candidate: Candidate? { model.candidate(item) }
 
   var body: some View {
     HStack(spacing: 16) {
       Text("\(index + 1)").frame(width: 32, alignment: .leading)
         .foregroundStyle(.secondary).font(.system(size: 11.5))
       HStack(spacing: 9) {
-        Text(track.title).lineLimit(1)
-        Text(shown.providerName).font(.system(size: 10.5)).foregroundStyle(.secondary)
+        Text(item.identity.title).lineLimit(1)
+        Text(item.identity.artistCredit).font(.system(size: 10.5))
+          .foregroundStyle(.secondary).lineLimit(1)
         Spacer(minLength: 0)
       }
-      Button { model.openInspector(track) } label: {
-        Text(shown.tierLabel)
+      Button { model.openInspector(index) } label: {
+        Text(model.label(item))
           .font(.system(size: 10)).tracking(0.4)
           .padding(.horizontal, 9).padding(.vertical, 3)
           .overlay(Capsule().strokeBorder(chipColor))
@@ -1719,21 +1883,29 @@ struct TrackRow: View {
       }
       .buttonStyle(.plain)
       .frame(width: 118, alignment: .trailing)
-      Text(track.durationLabel).frame(width: 56, alignment: .trailing)
+      Text(durationLabel).frame(width: 56, alignment: .trailing)
         .foregroundStyle(.secondary).font(.system(size: 11.5))
     }
     .padding(.vertical, 7)
     .padding(.horizontal, 8)
+    .contentShape(Rectangle())
+    .onTapGesture { Task { await model.play(index) } }
+  }
+
+  private var durationLabel: String {
+    let total = item.identity.durationMs / 1000
+    return String(format: "%d:%02d", total / 60, total % 60)
   }
 
   private var chipColor: Color {
-    if shown.isLossy { return .orange }
-    return shown.isHighRes ? .primary : .green
+    guard let tier = candidate?.source.tier else { return .secondary }
+    if !tier.isLossless { return .orange }
+    return tier.bitDepth >= 24 ? .primary : .green
   }
 }
 ```
 
-- [ ] **Step 6: Inspector**
+- [ ] **Step 4: Inspector**
 
 `App/Sources/Inspector/SourceInspector.swift`:
 
@@ -1743,12 +1915,16 @@ import SwiftUI
 struct SourceInspector: View {
   @Environment(AppModel.self) private var model
 
+  private var item: QueueItem? {
+    guard let index = model.inspected, model.items.indices.contains(index) else { return nil }
+    return model.items[index]
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 6) {
         Text("FUENTES").font(.system(size: 9)).tracking(1.4).foregroundStyle(.secondary)
-        Text(model.inspected?.title ?? "—")
-          .font(.system(size: 14, weight: .semibold))
+        Text(item?.identity.title ?? "—").font(.system(size: 14, weight: .semibold))
       }
       .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 14)
       Divider()
@@ -1757,17 +1933,20 @@ struct SourceInspector: View {
         VStack(alignment: .leading, spacing: 10) {
           Text("ORDENADAS POR QUALITY LADDER")
             .font(.system(size: 9)).tracking(1.3).foregroundStyle(.secondary)
-          ForEach(model.inspected?.sources ?? []) { source in
-            card(source)
+          if let item {
+            ForEach(model.inspectorSources(for: item)) { source in
+              card(source)
+            }
           }
           Divider().padding(.vertical, 6)
           Text("TRANSPORT CAPABILITIES")
             .font(.system(size: 9)).tracking(1.3).foregroundStyle(.secondary)
-          ForEach(model.selectedDemoSource?.capabilities ?? [], id: \.0) { name, enabled in
+          ForEach(activeCapabilities) { capability in
             HStack {
-              Text(name).font(.system(size: 11.5))
+              Text(capability.name).font(.system(size: 11.5))
               Spacer()
-              Text(enabled ? "✓" : "✕").foregroundStyle(enabled ? .green : .orange)
+              Text(capability.enabled ? "✓" : "✕")
+                .foregroundStyle(capability.enabled ? .green : .orange)
             }
           }
         }
@@ -1775,7 +1954,7 @@ struct SourceInspector: View {
       }
 
       Divider()
-      Button("Fijar esta fuente para la pista") { model.pinSelectedSource() }
+      Button("Fijar esta fuente para la pista") { model.pin() }
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity)
         .padding(16)
@@ -1783,9 +1962,24 @@ struct SourceInspector: View {
     .background(.background.secondary)
   }
 
-  private func card(_ source: DemoSource) -> some View {
+  private var activeCapabilities: [AppModel.Capability] {
+    let playing = model.inspected == model.controller.cursorIndex && model.controller.current != nil
+    let caps = playing ? model.controller.activeCapabilities
+                       : (model.selectedSource.map { _ in AppModel.capabilities(for: candidateCaps) })
+                           ?? []
+    return model.selectedSource.map { _ in AppModel.capabilities(for: candidateCaps) }
+      ?? AppModel.capabilities(for: caps)
+  }
+
+  private var candidateCaps: TransportCapabilities {
+    guard let index = model.inspected, model.items.indices.contains(index),
+          let candidate = model.candidate(model.items[index]) else { return [] }
+    return candidate.capabilities
+  }
+
+  private func card(_ source: AppModel.InspectorSource) -> some View {
     let selected = source.providerId == model.selectedProviderId
-    return Button { model.selectSource(source) } label: {
+    return Button { model.selectedProviderId = source.providerId } label: {
       VStack(alignment: .leading, spacing: 3) {
         HStack {
           Text("\(source.providerName) · \(source.tierLabel)")
@@ -1807,39 +2001,38 @@ struct SourceInspector: View {
 }
 ```
 
-- [ ] **Step 7: Biblioteca y cola**
+- [ ] **Step 5: Biblioteca, cola y estado vacío**
 
 `App/Sources/Library/LibraryPage.swift`:
 
 ```swift
 import SwiftUI
+import Playback
 
 struct LibraryPage: View {
-  private let albums: [(String, String, String)] = [
-    ("A Night at the Opera", "Queen", "FLAC 24/96"),
-    ("Blonde", "Frank Ocean", "ALAC 16/44"),
-    ("In Rainbows", "Radiohead", "FLAC 24/88"),
-    ("To Pimp a Butterfly", "Kendrick Lamar", "ALAC 24/48"),
-    ("Punisher", "Phoebe Bridgers", "AAC 256*"),
-    ("Vespertine", "Björk", "FLAC 24/96"),
-  ]
+  @Environment(AppModel.self) private var model
+
+  private var groups: [(String, [QueueItem])] {
+    Dictionary(grouping: model.items) { $0.identity.artistCredit }
+      .map { ($0.key, $0.value) }
+      .sorted { $0.0.localizedCaseInsensitiveCompare($1.0) == .orderedAscending }
+  }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        Text("Recién agregado").font(.system(size: 22, design: .serif))
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 20)], spacing: 26) {
-          ForEach(albums, id: \.0) { name, artist, tier in
-            VStack(alignment: .leading, spacing: 6) {
-              RoundedRectangle(cornerRadius: 3).strokeBorder(.quaternary)
-                .frame(height: 158)
-              Text(name).font(.system(size: 12.5)).lineLimit(1)
-              HStack {
-                Text(artist).font(.system(size: 11)).foregroundStyle(.secondary)
-                  .lineLimit(1)
-                Spacer()
-                Text(tier).font(.system(size: 10))
-                  .foregroundStyle(tier.contains("*") ? .orange : .green)
+        Text("Artistas").font(.system(size: 22, design: .serif))
+        if model.items.isEmpty {
+          EmptyState(text: "Sin archivos en ~/Music/blob-music")
+        } else {
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 20)], spacing: 26) {
+            ForEach(groups, id: \.0) { artist, items in
+              VStack(alignment: .leading, spacing: 6) {
+                RoundedRectangle(cornerRadius: 3).strokeBorder(.quaternary)
+                  .frame(height: 158)
+                Text(artist).font(.system(size: 12.5)).lineLimit(1)
+                Text("\(items.count) pistas").font(.system(size: 11))
+                  .foregroundStyle(.secondary)
               }
             }
           }
@@ -1863,16 +2056,17 @@ struct QueueView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
         Text("Cola").font(.system(size: 22, design: .serif))
-        ForEach(Array(model.tracks.enumerated()), id: \.element.id) { index, track in
+        ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
           HStack {
             Text("\(index + 1)").foregroundStyle(.secondary)
               .frame(width: 24, alignment: .leading)
-            Text(track.title)
+            Text(item.identity.title)
+            if index == model.controller.cursorIndex {
+              Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
+            }
             Spacer()
-            Text(model.source(for: track).tierLabel)
-              .font(.system(size: 10)).foregroundStyle(.secondary)
-            Text(track.durationLabel).foregroundStyle(.secondary)
-              .frame(width: 48, alignment: .trailing)
+            Text(model.label(item)).font(.system(size: 10))
+              .foregroundStyle(.secondary)
           }
           .padding(.vertical, 5)
           Divider()
@@ -1885,69 +2079,74 @@ struct QueueView: View {
 }
 ```
 
-- [ ] **Step 8: Build y smoke**
+`App/Sources/Shell/EmptyState.swift`:
+
+```swift
+import SwiftUI
+
+struct EmptyState: View {
+  let text: String
+
+  var body: some View {
+    VStack(spacing: 8) {
+      Image(systemName: "waveform").font(.system(size: 28)).foregroundStyle(.secondary)
+      Text(text).font(.system(size: 12.5)).foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, minHeight: 200)
+  }
+}
+```
+
+- [ ] **Step 6: Build y smoke**
 
 ```bash
 cd App && xcodegen generate
-xcodebuild -scheme BlobMusic -destination 'platform=macOS' build
-open "$(xcodebuild -scheme BlobMusic -destination 'platform=macOS' -showBuildSettings | awk '/BUILT_PRODUCTS_DIR/{print $3; exit}')/BlobMusic.app"
+xcodebuild -scheme BlobMusic -destination 'platform=macOS' build 2>&1 | grep -E "error:|BUILD" | head -20
+open "$(xcodebuild -scheme BlobMusic -destination 'platform=macOS' -showBuildSettings 2>/dev/null | awk '/ BUILT_PRODUCTS_DIR/{print $3; exit}')/BlobMusic.app"
 ```
 
 Expected, verificable a ojo contra la maqueta:
-1. Fila 3 muestra `ALAC 24/48` (Apple gana al FLAC 16/44 por ladder).
-2. Fila 7 muestra `AAC 256*` en naranja.
-3. Clic en cualquier chip abre el inspector a la derecha; a ≥1180 pt empuja, por debajo se superpone con scrim y `Esc` lo cierra.
-4. Clic en otra tarjeta cambia las capacidades listadas (Apple pierde `gapless` y `rate match`).
-5. `Fijar` cambia el chip de la fila, el nombre del provider y el badge de la barra inferior.
-6. `Space` alterna play/pause; `⌘I` abre/cierra el inspector.
+1. Con dos FLAC en `~/Music/blob-music`, el tracklist los lista con su `label` real (`FLAC 24/96`).
+2. Clic en una fila reproduce; `Space` pausa; `⌘→` avanza.
+3. Clic en el chip abre el inspector; a ≥1180 pt empuja, por debajo se superpone y `Esc` cierra.
+4. Cambiar `DSP` en la top bar recarga la pista y las capacidades del inspector cambian (aparece `volumen de app` y `EQ / crossfade`).
+5. `Fijar` guarda el `Override` y el chip de esa fila pasa a ese provider.
+6. Con la carpeta vacía, aparece el estado vacío y la app no crashea.
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-git add App && git commit -m "feat(app): editorial album page, inspector, library and queue"
+git add App && git commit -m "feat(app): editorial UI wired to controller, resolver and scanner"
 ```
 
 ---
 
 ## Chunk 6: Gate M2
 
-### Task 7: Verificación con audio real
+### Task 8: Audio real
 
-- [ ] **Step 1: Suite completa**
+- [ ] **Step 1: Suites**
 
 Run: `swift test --package-path Packages/BlobMusicKit`
-Expected: todas las suites en verde: `Version` 1, `Quality` 4, `EditionParser` 12, `IdentityResolver` 6, `Resolver` 10, `Mapper` 4, `LocalScanner` 4, `Transport` 1, `EngineOutput` 4, `AudioDevice` 4, `PCMRing` 3, `PlaybackController` 4.
+Expected: `Version` 1, `Quality` 4, `EditionParser` 3 funciones (12 casos), `IdentityResolver` 6, `Resolver` 10, `Store` 1, `Mapper` 4, `Providers` 1, `LocalScanner` 4, `Transport` 2, `EngineOutput` 4, `AudioDevice` 4, `PCMRing` 3, `PlaybackController` 5.
 
-- [ ] **Step 2: Build de la app**
+Si una suite no aparece, el filtro o el target no están declarados; no "ajustes" el conteo.
 
-```bash
-cd App && xcodegen generate && xcodebuild -scheme BlobMusic -destination 'platform=macOS' build 2>&1 | tail -3
-```
-
-Expected: `BUILD SUCCEEDED`.
-
-- [ ] **Step 3: Reproducción bit-perfect**
+- [ ] **Step 2: Bit-perfect**
 
 1. `ffmpeg -f lavfi -i "sine=frequency=440:duration=30" -ar 96000 -sample_fmt s32 -c:a flac ~/Music/blob-music/test96.flac`
-2. Abrir `Audio MIDI Setup`, seleccionar el dispositivo de salida y anotar su rate.
-3. Reproducir el archivo desde la app y anotar el rate durante la reproducción.
-4. Verificar `isBitPerfect` en el badge de la barra inferior.
+2. Anotar el rate del dispositivo en `Audio MIDI Setup`.
+3. Reproducir desde la app; anotar el rate y el texto de la barra inferior.
 
-Expected: el rate del dispositivo cambia a 96000 Hz y el badge dice `bit-perfect`. Si el dispositivo no acepta 96 kHz, el badge dice `procesado` y la app sigue sonando — eso también es PASS, siempre que el badge diga la verdad.
+Expected: el dispositivo pasa a 96000 Hz y la barra dice `bit-perfect`. Si el dispositivo no acepta 96 kHz, dice `procesado` y la app sigue sonando: también es PASS, siempre que el texto diga la verdad.
 
-- [ ] **Step 4: Gapless**
+- [ ] **Step 3: Fallback**
 
-Reproducir dos pistas consecutivas de un álbum sin silencio entre ellas; comparar con la reproducción de los mismos dos archivos en QuickTime.
+Con la app abierta, renombrar el archivo en reproducción y pulsar `⌘→`.
 
-Expected: en la app no hay gap audible; el paso a la siguiente pista ocurre por `events.ended` sin intervención.
+Expected: la app no crashea, `errorMessage` muestra el fallo si no queda otra fuente, y la siguiente pista suena.
 
-- [ ] **Step 5: Fallback**
-
-Renombrar el archivo de la primera fuente mientras suena la segunda y llamar `next()`.
-
-Expected: la pista que perdió su archivo salta a la siguiente fuente, sin crash, y `lastError` queda registrado.
-
-- [ ] **Step 6: Commit del gate**
+- [ ] **Step 4: Commit**
 
 ```bash
 git add -A && git commit -m "chore: M2 verification gate"
@@ -1960,6 +2159,8 @@ git add -A && git commit -m "chore: M2 verification gate"
 | Hito | Contenido | Prerequisito |
 |---|---|---|
 | M4 (spec) | `MusicKitTransport`, Apple Library Sync, spike de tier | Apple Developer Program |
-| M5 (spec) | `RealDebridProvider`, `CacheTeeServer`, `StreamDecoder`, `TorrentJob` | Plan 2 completo |
-| M6 (spec) | Manifiestos declarativos, `ScriptHost`, permisos | Plan 2 completo |
-| M7 (spec) | CloudKit, outbox, `PlaylistLocal`, target iOS | Plan 2 completo |
+| M5 (spec) | `RealDebridProvider`, `CacheTeeServer`, `StreamDecoder`, `TorrentJob` | Plan 2 en verde |
+| M6 (spec) | Manifiestos declarativos, `ScriptHost`, permisos | Plan 2 en verde |
+| M7 (spec) | CloudKit, outbox, `PlaylistLocal`, target iOS | Plan 2 en verde |
+
+**Diferido explícitamente:** gapless, crossfade real, cambio de fuente en caliente sin cortar (hoy recarga y hace seek) y `directURL` (llega con M5).

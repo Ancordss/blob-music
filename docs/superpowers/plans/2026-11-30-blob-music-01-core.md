@@ -1,4 +1,4 @@
-# blob-music — Plan M1: dominio, identidad y biblioteca local
+# blob-music — Plan 1: dominio, identidad y biblioteca local
 
 > **For agentic workers:** REQUIRED: Use subagent-driven-development (if subagents available) or executing-plans. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -39,6 +39,7 @@ Expected: `xcodebuild -version` imprime `Xcode 16.` o mayor. Si imprime `require
 - Create: `Packages/BlobMusicKit/Sources/Core/Version.swift`
 - Create: `Packages/BlobMusicKit/Sources/Store/Placeholder.swift`
 - Create: `Packages/BlobMusicKit/Sources/Providers/Placeholder.swift`
+- Create: `Packages/BlobMusicKit/Sources/CLI/main.swift`
 - Create: `Packages/BlobMusicKit/Tests/CoreTests/VersionTests.swift`
 - Create: `Packages/BlobMusicKit/Tests/StoreTests/StoreTests.swift`
 - Create: `Packages/BlobMusicKit/Tests/ProvidersTests/ProvidersTests.swift`
@@ -169,7 +170,7 @@ struct ProvidersTests {
 
 - [ ] **Step 5: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Version`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "VersionTests/"`
 Expected: `✔ Test run with 1 test passed` y `Version/versionIsExposed()`
 
 Un filtro sin coincidencias sale con código 0 y sin tests: si no aparece el conteo, el filtro está mal, no el código.
@@ -252,7 +253,7 @@ struct QualityTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Quality`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "QualityTests/"`
 Expected: error de compilación `cannot find 'QualityTier' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -329,7 +330,7 @@ public struct QualityLadder: Codable, Sendable, Equatable {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Quality`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "QualityTests/"`
 Expected: `✔ Test run with 4 tests passed`
 
 - [ ] **Step 5: Commit**
@@ -386,7 +387,7 @@ struct EditionParserTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter EditionParser`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "EditionParserTests/"`
 Expected: error `cannot find 'EditionParser' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -479,8 +480,8 @@ public enum EditionParser {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter EditionParser`
-Expected: `✔ Test run with 12 tests passed`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "EditionParserTests/"`
+Expected: `✔ Test run with 3 tests passed` y `parsesEditions(...) with 10 test cases passed` (Swift Testing cuenta funciones, no casos).
 
 - [ ] **Step 5: Commit**
 
@@ -569,7 +570,7 @@ struct IdentityResolverTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter IdentityResolver`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "IdentityResolverTests/"`
 Expected: error `cannot find 'TrackCandidate' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -579,10 +580,14 @@ Expected: error `cannot find 'TrackCandidate' in scope`
 ```swift
 public enum ArtistKey {
   public static func normalize(_ raw: String) -> String {
-    var n = EditionParser.normalize(raw)
+    // "&" se expande ANTES de normalizar: `EditionParser.normalize` convierte la
+    // puntuación en espacio y "Simon & Garfunkel" se perdería.
+    var prepared = raw.replacingOccurrences(of: "&", with: " and ")
+    if let bracket = prepared.range(of: " (") {
+      prepared = String(prepared[..<bracket.lowerBound])
+    }
+    var n = EditionParser.normalize(prepared)
     if n.hasPrefix("the ") { n.removeFirst(4) }
-    n = n.replacingOccurrences(of: " and ", with: " and ")
-    n = n.replacingOccurrences(of: " & ", with: " and ")
     for stop in [" feat ", " ft ", " featuring "] {
       if let range = n.range(of: stop) { n = String(n[..<range.lowerBound]) }
     }
@@ -627,10 +632,12 @@ public struct TrackIdentity: Hashable, Sendable, Identifiable {
   public let isrc: String?
   public let mbid: String?
   public let confidence: Double
+  public let releaseGroupMbid: String?
 
   public init(id: UUID, title: String, baseTitle: String, edition: String,
               artistCredit: String, artistKey: String, durationMs: Int,
-              isrc: String?, mbid: String?, confidence: Double) {
+              isrc: String?, mbid: String?, confidence: Double,
+              releaseGroupMbid: String? = nil) {
     self.id = id
     self.title = title
     self.baseTitle = baseTitle
@@ -641,6 +648,7 @@ public struct TrackIdentity: Hashable, Sendable, Identifiable {
     self.isrc = isrc
     self.mbid = mbid
     self.confidence = confidence
+    self.releaseGroupMbid = releaseGroupMbid
   }
 }
 ```
@@ -692,7 +700,7 @@ public enum IdentityResolver {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter IdentityResolver`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "IdentityResolverTests/"`
 Expected: `✔ Test run with 6 tests passed`
 
 - [ ] **Step 5: Commit**
@@ -843,7 +851,7 @@ struct ResolverTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Resolver`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "ResolverTests/"`
 Expected: error `cannot find 'Source' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -955,6 +963,8 @@ public struct Override: Hashable, Sendable, Identifiable {
 `Sources/Core/Resolver.swift`:
 
 ```swift
+import Foundation
+
 public struct Candidate: Hashable, Sendable {
   public let source: Source
   public let capabilities: TransportCapabilities
@@ -1022,7 +1032,7 @@ public enum Resolver {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Resolver`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "ResolverTests/"`
 Expected: `✔ Test run with 10 tests passed`
 
 - [ ] **Step 5: Commit**
@@ -1101,7 +1111,7 @@ struct MapperTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Mapper`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "MapperTests/"`
 Expected: error `cannot find 'TrackIdentityRecord' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -1247,6 +1257,7 @@ import Core
 `Sources/Store/StoreContainer.swift`:
 
 ```swift
+import Foundation
 import SwiftData
 
 public enum StoreContainer {
@@ -1270,6 +1281,13 @@ public enum StoreContainer {
 }
 ```
 
+Borrar el placeholder y su test, ya reemplazados:
+
+```bash
+rm Packages/BlobMusicKit/Sources/Store/Placeholder.swift \
+   Packages/BlobMusicKit/Tests/StoreTests/StoreTests.swift
+```
+
 `Sources/Store/Mapper.swift`:
 
 ```swift
@@ -1290,7 +1308,7 @@ public enum Mapper {
 
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter Mapper`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "MapperTests/"`
 Expected: `✔ Test run with 4 tests passed`
 
 - [ ] **Step 5: Commit**
@@ -1391,7 +1409,7 @@ struct LocalScannerTests {
 
 - [ ] **Step 2: Verificar fallo**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter LocalScanner`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "LocalScannerTests/"`
 Expected: error `cannot find 'LocalScanner' in scope`
 
 - [ ] **Step 3: Implementar**
@@ -1399,6 +1417,8 @@ Expected: error `cannot find 'LocalScanner' in scope`
 `Sources/Providers/FileTags.swift`:
 
 ```swift
+import Foundation
+
 public struct FileTags: Hashable, Sendable {
   public let title: String
   public let artist: String
@@ -1440,6 +1460,9 @@ public struct ScannedFile: Hashable, Sendable {
   public let contentHash: String
   public let modifiedAt: Date
   public let tags: FileTags
+  /// `true` porque `AVFileTagReader` lee el ASBD real del archivo con
+  /// `CMAudioFormatDescriptionGetStreamBasicDescription`, no la extensión.
+  public let isMeasured: Bool = true
 
   public var tier: QualityTier {
     QualityTier(codec: QualityTier.Codec(rawValue: tags.codec) ?? .aac,
@@ -1507,11 +1530,19 @@ public struct LocalScanner: Sendable {
 }
 ```
 
+Borrar el placeholder y su test, ya reemplazados:
+
+```bash
+rm Packages/BlobMusicKit/Sources/Providers/Placeholder.swift \
+   Packages/BlobMusicKit/Tests/ProvidersTests/ProvidersTests.swift
+```
+
 `Sources/Providers/AVFileTagReader.swift`:
 
 ```swift
 import Foundation
 import AVFoundation
+import CoreMedia
 
 public struct AVFileTagReader: FileTagReader {
   public init() {}
@@ -1519,8 +1550,16 @@ public struct AVFileTagReader: FileTagReader {
   public func read(_ url: URL) throws -> FileTags {
     let asset = AVURLAsset(url: url)
     let audio = asset.tracks(withMediaType: .audio).first
-    let description = audio?.formatDescriptions.first as? CMAudioFormatDescription
-    let asbd = description.map(CMAudioFormatDescriptionGetStreamBasicDescription)?.pointee
+
+    var asbd: AudioStreamBasicDescription?
+    if let raw = audio?.formatDescriptions.first {
+      // Swift 6 marca como error el downcast condicional a un tipo CoreFoundation
+      // que siempre tiene éxito; el cast forzado es el idiom aquí.
+      let description = raw as! CMAudioFormatDescription
+      if let pointer = CMAudioFormatDescriptionGetStreamBasicDescription(description) {
+        asbd = pointer.pointee
+      }
+    }
 
     let metadata = asset.commonMetadata
     func value(_ key: AVMetadataKey) -> String? {
@@ -1529,8 +1568,8 @@ public struct AVFileTagReader: FileTagReader {
     }
 
     let seconds = CMTimeGetSeconds(asset.duration)
-    let codec = url.pathExtension.lowercased()
-    let bitDepth = codec == "flac" || codec == "alac" || codec == "wav" ? 24 : 0
+    let codec = Self.codecName(asbd?.mFormatID, fallback: url.pathExtension.lowercased())
+    let lossy = !["flac", "alac", "wav", "aiff"].contains(codec)
 
     return FileTags(
       title: value(.commonKeyTitle) ?? url.deletingPathExtension().lastPathComponent,
@@ -1538,16 +1577,28 @@ public struct AVFileTagReader: FileTagReader {
       album: value(.commonKeyAlbumName),
       durationMs: seconds.isFinite ? Int(seconds * 1000) : 0,
       codec: codec,
-      bitDepth: bitDepth,
+      bitDepth: lossy ? 0 : Int(asbd?.mBitsPerChannel ?? 16),
       sampleRateHz: Int(asbd?.mSampleRate ?? 44_100),
-      bitrateKbps: Int((audio?.estimatedDataRate ?? 0) / 1000))
+      bitrateKbps: lossy ? Int((audio?.estimatedDataRate ?? 0) / 1000) : 0)
+  }
+
+  static func codecName(_ formatID: AudioFormatID?, fallback: String) -> String {
+    switch formatID {
+    case kAudioFormatFLAC?: return "flac"
+    case kAudioFormatAppleLossless?: return "alac"
+    case kAudioFormatLinearPCM?: return fallback == "aif" || fallback == "aiff" ? "aiff" : "wav"
+    case kAudioFormatMPEG4AAC?, kAudioFormatMPEGLayer3?: return "aac"
+    default: return fallback
+    }
   }
 }
 ```
 
+`bitDepth` y `sampleRateHz` salen del ASBD real, no de la extensión: un WAV 16/44 no puede declararse 24/96. `tracks(withMediaType:)` y `duration` están deprecados desde macOS 13 pero siguen funcionando en macOS 14+ y evitan volver `async` todo el escaneo; se migran a `loadTracks`/`load(.duration)` cuando el scanner pase a asíncrono (M4).
+
 - [ ] **Step 4: Verificar**
 
-Run: `swift test --package-path Packages/BlobMusicKit --filter LocalScanner`
+Run: `swift test --package-path Packages/BlobMusicKit --filter "LocalScannerTests/"`
 Expected: `✔ Test run with 4 tests passed`
 
 - [ ] **Step 5: Commit**
@@ -1573,19 +1624,18 @@ git add Packages && git commit -m "feat(providers): local scanner with content-h
 ```swift
 import Foundation
 import Core
-import Store
 import Providers
 
 let args = CommandLine.arguments.dropFirst()
-guard let path = args.first else {
+guard let raw = args.first else {
   print("uso: blobmusic-cli <carpeta>")
   exit(64)
 }
 
-let roots = [URL(fileURLWithPath: (path as NSString).expandingTildeInPath)]
-let scanned = try LocalScanner(reader: AVFileTagReader()).scan(roots)
-let report = Report(identities: [], sources: [:])
-print(Report.render(scanned: scanned, identities: []))
+let root = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
+let scanned = try LocalScanner(reader: AVFileTagReader()).scan([root])
+let tracks = LibraryAssembler.assemble(scanned)
+print(Report.render(tracks, fileCount: scanned.count))
 ```
 
 `Sources/CLI/Report.swift`:
@@ -1595,21 +1645,71 @@ import Foundation
 import Core
 import Providers
 
-public struct Report {
-  public init(identities: [TrackIdentity], sources: [UUID: [Source]]) {}
+public struct AssembledTrack {
+  public let identity: TrackIdentity
+  public let sources: [Source]
+}
 
-  public static func render(scanned: [ScannedFile],
-                            identities: [TrackIdentity]) -> String {
-    var lines: [String] = []
-    lines.append("archivos: \(scanned.count)")
-    for file in scanned {
+public enum LibraryAssembler {
+  public static func assemble(_ files: [ScannedFile]) -> [AssembledTrack] {
+    var identities: [TrackIdentity] = []
+    var hashToIdentity: [String: UUID] = [:]
+    var sourcesByHash: [String: [Source]] = [:]
+
+    for file in files {
       let candidate = TrackCandidate(title: file.tags.title, artist: file.tags.artist,
                                      durationMs: file.tags.durationMs)
-      lines.append("  \(file.tags.title) — \(file.tags.artist)  [\(file.tier.label)]  \(file.contentHash.prefix(8))")
-      lines.append("    base=\(candidate.parsed.baseTitle) edition=\(candidate.parsed.edition.isEmpty ? "-" : candidate.parsed.edition)")
+      if hashToIdentity[file.contentHash] == nil {
+        switch IdentityResolver.decide(candidate, among: identities) {
+        case .same(let hit):
+          hashToIdentity[file.contentHash] = hit.id
+        case .propose(_, _), .new:
+          let fresh = TrackIdentity(id: UUID(), title: file.tags.title,
+                                    baseTitle: candidate.parsed.baseTitle,
+                                    edition: candidate.parsed.edition,
+                                    artistCredit: file.tags.artist,
+                                    artistKey: candidate.artistKey,
+                                    durationMs: file.tags.durationMs,
+                                    isrc: nil, mbid: nil, confidence: 0.5)
+          identities.append(fresh)
+          hashToIdentity[file.contentHash] = fresh.id
+        }
+      }
+      sourcesByHash[file.contentHash, default: []].append(
+        Source(providerId: "local", providerRef: file.url.path, tier: file.tier,
+               method: .localFile, health: .ok, isMeasured: file.isMeasured,
+               lastVerifiedAt: file.modifiedAt))
     }
-    if identities.isEmpty {
-      lines.append("identidades resueltas: \(scanned.count) (sin MusicBrainz en M1)")
+
+    return identities.map { identity in
+      let sources = hashToIdentity.filter { $0.value == identity.id }
+        .flatMap { sourcesByHash[$0.key] ?? [] }
+      return AssembledTrack(identity: identity, sources: sources)
+    }
+  }
+}
+
+public enum Report {
+  public static func render(_ tracks: [AssembledTrack], fileCount: Int) -> String {
+    var lines: [String] = []
+    lines.append("archivos: \(fileCount) · identidades: \(tracks.count)")
+    let env = ResolutionEnvironment(availableProviders: ["local"], authorizedProviders: [],
+                                    nativeBackend: .bitPerfect, isOffline: false)
+
+    for track in tracks {
+      lines.append("\(track.identity.title) — \(track.identity.artistCredit)")
+      let candidates = Resolver.resolve(identityId: track.identity.id, sources: track.sources,
+                                        ladder: .standard, overrides: [], env: env)
+      if candidates.isEmpty {
+        lines.append("   (sin fuentes disponibles)")
+      }
+      for candidate in candidates {
+        let flags = [candidate.source.tier.label,
+                     candidate.isBitPerfect ? "bit-perfect" : "conversión",
+                     candidate.source.isMeasured ? "medido" : "declarado"]
+        lines.append("   \(flags.joined(separator: " · "))")
+        lines.append("   \(candidate.source.providerRef)")
+      }
     }
     return lines.joined(separator: "\n")
   }
@@ -1623,7 +1723,7 @@ mkdir -p /tmp/blobmusic-smoke && cp "$(find ~/Music -name '*.flac' | head -1)" /
 swift run --package-path Packages/BlobMusicKit blobmusic-cli /tmp/blobmusic-smoke
 ```
 
-Expected: imprime `archivos: 1` y una línea por archivo con su `label` de calidad. Si no hay FLAC, crear uno:
+Expected: imprime `archivos: 1 · identidades: 1` y, por cada pista, su `label`, `bit-perfect` y la ruta. Si no hay FLAC, crear uno:
 
 ```bash
 ffmpeg -f lavfi -i "sine=frequency=440:duration=3" -c:a flac /tmp/blobmusic-smoke/test.flac
@@ -1632,10 +1732,10 @@ ffmpeg -f lavfi -i "sine=frequency=440:duration=3" -c:a flac /tmp/blobmusic-smok
 - [ ] **Step 3: Gate completo**
 
 Run: `swift test --package-path Packages/BlobMusicKit`
-Expected: todas las suites en verde:
-`Version` 1, `Quality` 4, `EditionParser` 12, `IdentityResolver` 6, `Resolver` 10, `Mapper` 4, `LocalScanner` 4.
+Expected: 32 funciones de test en verde (43 casos):
+`Version` 1, `Quality` 4, `EditionParser` 3 (12 casos), `IdentityResolver` 6, `Resolver` 10, `Mapper` 4, `LocalScanner` 4.
 
-Si el total no es 41, algo del plan no se copió tal cual: revisar el conteo por suite, no "ajustar" el test.
+Si una suite no aparece, el target o el filtro están mal declarados: revisa el conteo por suite, no "ajustes" el test.
 
 - [ ] **Step 4: Commit**
 
@@ -1647,4 +1747,6 @@ git add -A && git commit -m "feat(cli): scan report as M1 smoke gate"
 
 ## Siguiente plan
 
-M2 (`Transport`, `EngineOutput`, `HALOutput`, `PlaybackController`, `MusicKitTransport`, UI SwiftUI) toca otro subsistema y depende de Xcode para compilar: va en su propio archivo, `docs/superpowers/plans/YYYY-MM-DD-blob-music-m2-playback-ui.md`, con las interfaces de este plan como contrato (`Candidate`, `TransportCapabilities`, `Resolver.resolve`).
+M2 (`Transport`, `EngineOutput`, `HALOutput`, `PlaybackController`, UI SwiftUI) toca otro subsistema y depende de Xcode para compilar: va en `docs/superpowers/plans/2026-11-30-blob-music-02-playback-ui.md`, con las interfaces de este plan como contrato (`Candidate`, `TransportCapabilities`, `Resolver.resolve`, `ScannedFile.tier`).
+
+MusicBrainz (enriquecimiento con ISRC/MBID, rate limit 1 req/s, cache 30 días) es M1.5 con su propio plan: no bloquea la identidad local de este plan.
