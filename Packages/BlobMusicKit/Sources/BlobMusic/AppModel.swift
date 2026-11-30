@@ -88,7 +88,7 @@ final class AppModel: ObservableObject {
 
   var nowTitle: String { currentItem?.identity.title ?? "Sin reproducción" }
   var subtitle: String { currentItem?.identity.artistCredit ?? "blob-music" }
-  var qualityPillLabel: String { controller.current?.source.tier.label ?? "—" }
+  var qualityPillLabel: String { controller.current?.source.tier.label ?? "sin fuente" }
 
   /// Lo que de verdad está pasando en la salida, no lo que el backend promete:
   /// `bit-perfect` solo con el veredicto del HAL; un archivo flotante en un

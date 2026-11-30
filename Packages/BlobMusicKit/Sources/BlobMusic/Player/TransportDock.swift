@@ -17,10 +17,12 @@ struct TransportDock: View {
       .help("Ver fuentes")
       .dockPill()
 
-      Text(model.routeLabel)
-        .monospacedDigit()
-        .foregroundStyle(model.controller.isBitPerfect ? Color.green : Color.secondary)
-        .dockPill()
+      if model.controller.current != nil {
+        Text(model.routeLabel)
+          .monospacedDigit()
+          .foregroundStyle(model.controller.isBitPerfect ? Color.green : Color.secondary)
+          .dockPill()
+      }
 
       Spacer(minLength: 0)
 

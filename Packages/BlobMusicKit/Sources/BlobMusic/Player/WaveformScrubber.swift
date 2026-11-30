@@ -34,7 +34,8 @@ struct WaveformScrubber: View {
       HStack {
         Text(Self.time(model.positionMs))
         Spacer()
-        Text("-" + Self.time(max(0, model.durationMs - model.positionMs)))
+        Text(model.durationMs > 0 ? "-" + Self.time(max(0, model.durationMs - model.positionMs))
+                                  : "0:00")
       }
       .font(.system(size: 11).monospacedDigit())
       .foregroundStyle(.tertiary)
