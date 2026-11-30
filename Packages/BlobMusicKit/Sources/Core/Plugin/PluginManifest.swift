@@ -1,0 +1,130 @@
+import Foundation
+
+/// Manifest de un plugin, compatible en forma con los addons de Stremio
+/// (`/manifest.json`): resources, types, catalogs e idPrefixes.
+///
+/// `resources` acepta las dos formas del protocolo: `["catalog", "stream"]`
+/// o `[{ "name": "catalog", "types": [...], "idPrefixes": [...] }]`.
+/// Recursos desconocidos (por ejemplo `subtitles`) se ignoran, no rompen el manifiesto.
+public struct PluginManifest: Decodable, Hashable, Sendable {
+  public enum Resource: String, Codable, Hashable, Sendable {
+    case catalog, meta, stream
+  }
+
+  public struct Catalog: Decodable, Hashable, Sendable {
+    public struct Extra: Decodable, Hashable, Sendable {
+      public let name: String
+      public let isRequired: Bool?
+      public let options: [String]?
+
+      public init(name: String, isRequired: Bool? = nil, options: [String]? = nil) {
+        self.name = name
+        self.isRequired = isRequired
+        self.options = options
+      }
+    }
+
+    public let type: String
+    public let id: String
+    public let name: String?
+    public let extra: [Extra]?
+
+    public init(type: String, id: String, name: String? = nil, extra: [Extra]? = nil) {
+      self.type = type
+      self.id = id
+      self.name = name
+      self.extra = extra
+    }
+  }
+
+  public let id: String
+  public let version: String
+  public let name: String
+  public let description: String?
+  public let resources: [Resource]
+  public let types: [String]
+  public let catalogs: [Catalog]
+  public let idPrefixes: [String]?
+  public let logo: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, version, name, description, resources, types, catalogs, idPrefixes, logo
+  }
+
+  private struct NamedResource: Decodable {
+    let name: String
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    version = try container.decode(String.self, forKey: .version)
+    name = try container.decode(String.self, forKey: .name)
+    description = try container.decodeIfPresent(String.self, forKey: .description)
+    types = try container.decodeIfPresent([String].self, forKey: .types) ?? []
+    catalogs = try container.decodeIfPresent([Catalog].self, forKey: .catalogs) ?? []
+    idPrefixes = try container.decodeIfPresent([String].self, forKey: .idPrefixes)
+    logo = try container.decodeIfPresent(String.self, forKey: .logo)
+
+    if let strings = try? container.decode([String].self, forKey: .resources) {
+      resources = strings.compactMap(Resource.init(rawValue:))
+    } else {
+      let objects = try container.decode([NamedResource].self, forKey: .resources)
+      resources = objects.compactMap { Resource(rawValue: $0.name) }
+    }
+  }
+
+  public var servesStreams: Bool { resources.contains(.stream) }
+  public var servesCatalogs: Bool { resources.contains(.catalog) }
+
+  public func accepts(id: String) -> Bool {
+    guard let idPrefixes, !idPrefixes.isEmpty else { return true }
+    return idPrefixes.contains { id.hasPrefix($0) }
+  }
+}
+
+/// Respuesta de `/catalog/{type}/{id}.json` y `/meta/{type}/{id}.json`.
+public struct PluginItems: Decodable, Sendable {
+  public struct Item: Decodable, Hashable, Sendable {
+    public let id: String
+    public let type: String
+    public let name: String
+    public let poster: String?
+    public let artist: String?
+    public let album: String?
+    public let durationMs: Int?
+  }
+
+  public let items: [Item]
+
+  private enum CodingKeys: String, CodingKey { case metas, items }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    items = (try? container.decode([Item].self, forKey: .metas))
+      ?? (try? container.decode([Item].self, forKey: .items))
+      ?? []
+  }
+}
+
+extension PluginManifest {
+  public init(id: String, version: String, name: String, description: String? = nil,
+              resources: [Resource], types: [String], catalogs: [Catalog] = [],
+              idPrefixes: [String]? = nil, logo: String? = nil) {
+    self.id = id
+    self.version = version
+    self.name = name
+    self.description = description
+    self.resources = resources
+    self.types = types
+    self.catalogs = catalogs
+    self.idPrefixes = idPrefixes
+    self.logo = logo
+  }
+
+  public func withPrefixes(_ prefixes: [String]?) -> PluginManifest {
+    PluginManifest(id: id, version: version, name: name, description: description,
+                   resources: resources, types: types, catalogs: catalogs,
+                   idPrefixes: prefixes, logo: logo)
+  }
+}

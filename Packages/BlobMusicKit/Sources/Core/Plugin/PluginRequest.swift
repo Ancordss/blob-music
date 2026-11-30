@@ -1,0 +1,45 @@
+import Foundation
+
+/// Construye las cuatro URLs del protocolo. El `id` se codifica entero: los
+/// identificadores pueden traer `:` y no deben romper la ruta.
+public enum PluginRequest {
+  public static func manifest(_ base: URL) -> URL {
+    path(base, ["manifest.json"])
+  }
+
+  public static func catalog(_ base: URL, type: String, id: String, skip: Int = 0) -> URL {
+    var url = path(base, ["catalog", type, "\(id).json"])
+    if skip > 0 {
+      var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+      components?.queryItems = [URLQueryItem(name: "skip", value: String(skip))]
+      url = components?.url ?? url
+    }
+    return url
+  }
+
+  public static func meta(_ base: URL, type: String, id: String) -> URL {
+    path(base, ["meta", type, "\(id).json"])
+  }
+
+  public static func stream(_ base: URL, type: String, id: String) -> URL {
+    path(base, ["stream", type, "\(id).json"])
+  }
+
+  private static func path(_ base: URL, _ segments: [String]) -> URL {
+    guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return base }
+    let basePath = components.percentEncodedPath
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+
+    // `urlPathAllowed` incluye ":", pero un id con ":" dentro de un segmento
+    // es ambiguo para servidores que parsean la ruta a mano: se codifica.
+    var allowed = CharacterSet.urlPathAllowed
+    allowed.remove(charactersIn: ":")
+
+    let encoded = segments.map { segment in
+      segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
+    }
+    let parts = ([basePath] + encoded).filter { !$0.isEmpty }
+    components.percentEncodedPath = "/" + parts.joined(separator: "/")
+    return components.url ?? base
+  }
+}
