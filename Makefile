@@ -16,7 +16,7 @@ app:
 demo-plugin:
 	python3 tools/demo-plugin/server.py 8787
 catalog-plugin:
-	python3 tools/catalog-plugin/server.py 8790
+	python3 tools/lastfm-plugin/server.py 8790
 indexer-plugin:
 	python3 tools/indexer-plugin/server.py 8791
 

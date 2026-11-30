@@ -1,75 +1,106 @@
 #!/usr/bin/env python3
-"""Plugin indexer: convierte una pista del catálogo en fuentes reproducibles.
+"""Plugin indexer de audio.
 
-Toma `deezer:track:<id>`, pregunta a Deezer por artista y título, busca esa
-consulta en el índice de torrents y devuelve streams. Si el usuario configuró
-su clave de TorBox en el plugin (`X-Blob-Config`), cada torrent se resuelve a
-una URL HTTPS directa y el cliente no necesita saber nada de debrid. Sin clave
-—o si TorBox falla— se devuelve el `infoHash` con un título que explica qué
-falta configurar.
+Se comporta como Torrentio, pero por pista: recibe un id del catálogo
+(`lastfm:<base64(artista|título)>`), busca torrents, entra al torrent y
+devuelve **el archivo de audio que coincide con la pista**, ya resuelto a una
+URL de descarga con el debrid configurado en este plugin.
 
-Backends de búsqueda:
-  * Torznab (Prowlarr / Jackett) si defines TORZNAB_URL y TORZNAB_APIKEY.
-  * torrents-csv (índice DHT público) por defecto.
+Eso es lo que un addon de Stremio hace con `infoHash` + `fileIdx` +
+`behaviorHints.filename`: aquí se resuelve de este lado para que la app solo
+reciba URLs reproducibles.
+
+Config (Ajustes → Plugins → este plugin):
+  torbox_api_key   obligatorio para reproducir; sin él solo se listan hashes.
+Backend de búsqueda:
+  TORZNAB_URL + TORZNAB_APIKEY  (Prowlarr/Jackett)   ó torrents-csv por defecto.
 
     python3 tools/indexer-plugin/server.py [puerto]
 """
 import base64
-import concurrent.futures
+import hashlib
 import json
 import os
 import re
 import sys
-import urllib.error
+import time
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8791
 TORZNAB_URL = os.environ.get("TORZNAB_URL", "").rstrip("/")
 TORZNAB_KEY = os.environ.get("TORZNAB_APIKEY", "")
-MAX_RESULTS = int(os.environ.get("INDEXER_MAX_RESULTS", "12"))
-# Cuántos torrents se intentan resolver con TorBox por petición: cada intento
-# son varias llamadas a su API y el cliente espera como máximo unos segundos.
-DEBRID_ATTEMPTS = int(os.environ.get("INDEXER_DEBRID_ATTEMPTS", "2"))
-TORBOX_TIMEOUT = float(os.environ.get("INDEXER_TORBOX_TIMEOUT", "6"))
-
-TORBOX_API = "https://api.torbox.app/v1/api"
-CONFIG_HEADER = "X-Blob-Config"
-CONFIG_KEY = "torbox_api_key"
-
+ENV_TORBOX = os.environ.get("TORBOX_API_KEY", "")
+MAX_TORRENTS = int(os.environ.get("INDEXER_MAX_TORRENTS", "4"))
+BUDGET_SECONDS = float(os.environ.get("INDEXER_BUDGET", "12"))
 AUDIO_EXT = {"flac", "alac", "m4a", "mp3", "wav", "aiff", "aif", "opus", "ogg"}
-VIDEO_EXT = {"mp4", "mkv", "webm", "mov", "m4v"}
 
 MANIFEST = {
     "id": "org.blobmusic.indexer",
-    "version": "1.1.0",
-    "name": "Indexer de torrents",
-    "description": "Busca torrents para una pista y los entrega resueltos con tu debrid",
+    "version": "2.0.0",
+    "name": "Indexer de audio",
+    "description": "Busca la pista en torrents y la entrega resuelta con tu debrid",
     "resources": ["stream"],
     "types": ["track"],
-    "idPrefixes": ["deezer:"],
+    "idPrefixes": ["lastfm:"],
     "config": [
-        {
-            "key": CONFIG_KEY,
-            "label": "TorBox API key",
-            "secret": True,
-            "required": False,
-            "placeholder": "clave de torbox.app",
-        }
+        {"key": "torbox_api_key", "label": "TorBox API key", "secret": True,
+         "required": True, "placeholder": "torbox.app/settings"},
     ],
 }
 
 _cache = {}
+MEDIA = {}   # token -> (url, filename)
+CONTENT_TYPES = {
+    "flac": "audio/flac", "mp3": "audio/mpeg", "m4a": "audio/mp4",
+    "alac": "audio/mp4", "wav": "audio/wav", "aiff": "audio/aiff",
+    "aif": "audio/aiff", "opus": "audio/ogg", "ogg": "audio/ogg",
+}
 
 
-class DebridFailure(Exception):
-    """TorBox respondió algo que impide devolver una URL reproducible."""
+# ---------- config ----------
+
+def plugin_config(headers):
+    raw = headers.get("X-Blob-Config")
+    if not raw:
+        return {}
+    try:
+        return json.loads(base64.b64decode(raw + "===").decode()) or {}
+    except Exception:
+        return {}
 
 
-def fetch_json(url, timeout=10):
+def torbox_key(headers):
+    return (plugin_config(headers).get("torbox_api_key") or ENV_TORBOX or "").strip()
+
+
+# ---------- ids ----------
+
+def decode_track_id(raw):
+    """`lastfm:<b64url(artista|título)>` → (artista, título)."""
+    token = raw.split(":", 1)[1] if raw.startswith("lastfm:") else ""
+    if not token:
+        return None, None
+    try:
+        decoded = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+        artist, title = decoded.split("|", 1)
+        return artist.strip(), title.strip()
+    except Exception:
+        return None, None
+
+
+def normalize(text):
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text.lower())).strip()
+
+
+# ---------- búsqueda de torrents ----------
+
+def http_json(url, timeout=10):
     if url in _cache:
         return _cache[url]
     request = urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"})
@@ -81,223 +112,139 @@ def fetch_json(url, timeout=10):
     return payload
 
 
-# MARK: - configuración del plugin
+def search_torrents_csv(query):
+    url = "https://torrents-csv.com/service/search?" + urllib.parse.urlencode(
+        {"q": query, "size": 25})
+    payload = http_json(url)
+    results = []
+    for entry in payload.get("torrents", []):
+        info_hash = (entry.get("infohash") or "").lower()
+        if len(info_hash) == 40:
+            results.append({"infoHash": info_hash, "name": entry.get("name") or "",
+                            "size": entry.get("size_bytes") or 0,
+                            "seeders": entry.get("seeders") or 0})
+    return results
 
 
-def plugin_config(handler):
-    """Lee `X-Blob-Config` (JSON en base64). Cualquier problema devuelve {}:
-    una cabecera inválida nunca debe tumbar la petición."""
-    raw = (handler.headers.get(CONFIG_HEADER) or "").strip()
-    if not raw:
-        return {}
+def search_torznab(query):
+    url = "%s/api?%s" % (TORZNAB_URL, urllib.parse.urlencode(
+        {"t": "search", "q": query, "apikey": TORZNAB_KEY, "limit": 25}))
+    request = urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"})
+    with urllib.request.urlopen(request, timeout=12) as response:
+        root = ET.fromstring(response.read())
+    ns = {"torznab": "http://torznab.com/schemas/2015/feed"}
+    results = []
+    for item in root.iter("item"):
+        magnet = ""
+        enclosure = item.find("enclosure")
+        if enclosure is not None and (enclosure.get("url") or "").startswith("magnet:"):
+            magnet = enclosure.get("url")
+        for link in item.findall("link"):
+            if (link.text or "").startswith("magnet:"):
+                magnet = link.text
+        for attr in item.findall("torznab:attr", ns):
+            if attr.get("name") == "magneturl" and attr.get("value"):
+                magnet = attr.get("value")
+        match = re.search(r"btih:([a-fA-F0-9]{40})", magnet or "")
+        if not match:
+            continue
+        seeders = 0
+        for attr in item.findall("torznab:attr", ns):
+            if attr.get("name") == "seeders":
+                try:
+                    seeders = int(attr.get("value") or 0)
+                except ValueError:
+                    pass
+        results.append({"infoHash": match.group(1).lower(),
+                        "name": (item.findtext("title") or "").strip(),
+                        "size": 0, "seeders": seeders})
+    return results
+
+
+def search(query):
+    if TORZNAB_URL and TORZNAB_KEY:
+        try:
+            return search_torznab(query)
+        except Exception as error:
+            sys.stderr.write("[indexer] torznab: %s\n" % error)
+            return []
     try:
-        payload = json.loads(base64.b64decode(raw).decode("utf-8"))
-    except Exception:
-        sys.stderr.write("[indexer] cabecera X-Blob-Config inválida\n")
-        return {}
-    return payload if isinstance(payload, dict) else {}
+        return search_torrents_csv(query)
+    except Exception as error:
+        sys.stderr.write("[indexer] torrents-csv: %s\n" % error)
+        return []
 
 
-# MARK: - TorBox
+# ---------- TorBox ----------
 
-
-def _message(payload):
-    for key in ("detail", "error"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
-
-
-def _torbox_call(key, method, path, query=None, fields=None, timeout=None):
-    url = TORBOX_API + path
-    if query:
-        url += "?" + urllib.parse.urlencode(query)
+def torbox(key, method, path, params=None, fields=None, timeout=10):
+    url = "https://api.torbox.app/v1/api/" + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
     headers = {"Authorization": "Bearer " + key, "User-Agent": "blob-music/0.1"}
-    body = None
+    data = None
     if fields is not None:
-        boundary = "blobmusic-boundary"
+        boundary = "blobmusic-" + uuid.uuid4().hex
         chunks = []
-        for name, value in fields:
-            chunks.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
-                           % (boundary, name, value)).encode("utf-8"))
-        chunks.append(("--%s--\r\n" % boundary).encode("utf-8"))
-        body = b"".join(chunks)
+        for name, value in fields.items():
+            chunks.append("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
+                          % (boundary, name, value))
+        chunks.append("--%s--\r\n" % boundary)
+        data = "".join(chunks).encode()
         headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
-
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    request = urllib.request.Request(url, method=method, headers=headers, data=data)
     try:
-        with urllib.request.urlopen(request, timeout=timeout or TORBOX_TIMEOUT) as response:
-            status, raw = response.status, response.read()
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = response.status
+            payload = json.load(response)
     except urllib.error.HTTPError as error:
-        status, raw = error.code, error.read()
-    except Exception as error:
-        raise DebridFailure("sin conexión con TorBox (%s)" % error)
-
-    try:
-        payload = json.loads(raw.decode("utf-8") or "{}")
+        status = error.code
+        try:
+            payload = json.load(error)
+        except Exception:
+            payload = {}
     except Exception:
-        payload = {}
-    return status, payload if isinstance(payload, dict) else {}
+        return 0, {}
+    return status, payload
 
 
-def _check_auth(status, payload):
-    if status in (401, 403):
-        raise DebridFailure("TorBox rechazó la clave")
-    if status == 429:
-        raise DebridFailure("TorBox: límite de peticiones")
+def add_cached(key, info_hash):
+    """Devuelve torrent_id solo si ya está cacheado (respuesta en segundos)."""
+    status, payload = torbox(key, "POST", "torrents/createtorrent", fields={
+        "magnet": "magnet:?xt=urn:btih:" + info_hash,
+        "add_only_if_cached": "true",
+        "seed": "3",
+    })
+    if 200 <= status < 300:
+        return (payload.get("data") or {}).get("torrent_id")
+    return None
 
 
-def torbox_list(key, torrent_id=None):
-    query = [("bypass_cache", "true")]
-    if torrent_id is not None:
-        query.append(("id", str(torrent_id)))
-    status, payload = _torbox_call(key, "GET", "/torrents/mylist", query=query)
-    _check_auth(status, payload)
-    if not (200 <= status < 300) or not payload.get("success"):
-        raise DebridFailure(_message(payload) or "mylist HTTP %d" % status)
+def torrent_files(key, torrent_id):
+    status, payload = torbox(key, "GET", "torrents/mylist",
+                             params={"id": torrent_id, "bypass_cache": "true"})
+    if not 200 <= status < 300:
+        return []
     data = payload.get("data")
-    if isinstance(data, dict):
-        return [data]
-    return [item for item in (data or []) if isinstance(item, dict)]
+    if isinstance(data, list):
+        data = data[0] if data else {}
+    return (data or {}).get("files") or []
 
 
-def _add(key, info_hash, cached_only):
-    """Añade el magnet. Con `cached_only` responde None si TorBox no lo tiene
-    cacheado, para poder reintentar sin exigir la caché."""
-    fields = [("magnet", "magnet:?xt=urn:btih:" + info_hash), ("seed", "3")]
-    if cached_only:
-        fields.append(("add_only_if_cached", "true"))
-
-    status, payload = _torbox_call(key, "POST", "/torrents/createtorrent", fields=fields)
-    _check_auth(status, payload)
-
-    message = _message(payload)
-    if cached_only and (status == 404 or "CACH" in message.upper()):
-        return None
-
-    data = payload.get("data") or {}
-    if 200 <= status < 300 and isinstance(data, dict) and data.get("torrent_id") is not None:
-        return int(data["torrent_id"])
-
-    duplicate = status == 409 or "DUPLICATE" in ((payload.get("error") or "") + message).upper()
-    if duplicate:
-        for torrent in torbox_list(key):
-            if (torrent.get("hash") or "").lower() == info_hash.lower():
-                return int(torrent["id"])
-        raise DebridFailure("TorBox: torrent duplicado pero no aparece en la lista")
-
-    raise DebridFailure(message or "createtorrent HTTP %d" % status)
+def download_url(key, torrent_id, file_id):
+    status, payload = torbox(key, "GET", "torrents/requestdl", params={
+        "token": key, "torrent_id": torrent_id, "file_id": file_id,
+        "redirect": "false",
+    })
+    if 200 <= status < 300:
+        return payload.get("data")
+    return None
 
 
-def _extension(file):
-    name = file.get("short_name") or file.get("name") or ""
-    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+# ---------- calidad ----------
 
-
-def _pick_file(files):
-    def is_audio(file):
-        return _extension(file) in AUDIO_EXT or (file.get("mimetype") or "").startswith("audio/")
-
-    def is_video(file):
-        return _extension(file) in VIDEO_EXT or (file.get("mimetype") or "").startswith("video/")
-
-    for file in files:
-        if is_audio(file):
-            return file
-    for file in files:
-        if is_video(file):
-            return file
-    sized = [file for file in files if file.get("size")]
-    if sized:
-        return max(sized, key=lambda file: file.get("size") or 0)
-    return files[0] if files else None
-
-
-def _ready(torrent):
-    if torrent.get("download_present") or torrent.get("download_finished"):
-        return True
-    state = (torrent.get("download_state") or "").lower()
-    return state in ("cached", "completed", "uploading", "downloaded", "finished")
-
-
-def torbox_download_url(key, torrent_id, file_id):
-    query = [
-        ("token", key),
-        ("torrent_id", str(torrent_id)),
-        ("file_id", str(file_id)),
-        # redirect=false: con true TorBox responde 302 y perdemos el JSON.
-        ("redirect", "false"),
-    ]
-    status, payload = _torbox_call(key, "GET", "/torrents/requestdl", query=query)
-    _check_auth(status, payload)
-    if not (200 <= status < 300) or not payload.get("success"):
-        raise DebridFailure(_message(payload) or "requestdl HTTP %d" % status)
-    link = payload.get("data")
-    if isinstance(link, dict):
-        link = link.get("url")
-    if not isinstance(link, str) or not link.startswith("http"):
-        raise DebridFailure("requestdl sin enlace")
-    return link
-
-
-def torbox_resolve(key, info_hash):
-    """Torrent cacheado → URL; si no está cacheado se añade y, si TorBox ya
-    tiene los archivos, se pide el enlace. Devuelve la URL o lanza."""
-    torrent_id = _add(key, info_hash, cached_only=True)
-    if torrent_id is None:
-        torrent_id = _add(key, info_hash, cached_only=False)
-
-    torrents = torbox_list(key, torrent_id)
-    if not torrents:
-        raise DebridFailure("TorBox no tiene el torrent")
-    torrent = torrents[0]
-    if not _ready(torrent):
-        progress = torrent.get("progress")
-        suffix = " (%d%%)" % progress if isinstance(progress, (int, float)) else ""
-        raise DebridFailure("TorBox aún descarga%s" % suffix)
-
-    files = [file for file in (torrent.get("files") or []) if isinstance(file, dict)]
-    file = _pick_file(files)
-    if not file or file.get("id") is None:
-        raise DebridFailure("el torrent no tiene archivos reproducibles")
-    return torbox_download_url(key, torrent_id, int(file["id"]))
-
-
-# MARK: - búsqueda
-
-
-def track_query(track_id):
-    """Pregunta a Deezer por artista y título de la pista."""
-    try:
-        payload = fetch_json("https://api.deezer.com/track/" + urllib.parse.quote(track_id))
-    except Exception as error:
-        sys.stderr.write("[indexer] deezer lookup failed: %s\n" % error)
-        return None
-    if not payload or payload.get("error"):
-        return None
-    artist = (payload.get("artist") or {}).get("name") or ""
-    title = payload.get("title") or ""
-    if not title:
-        return None
-    return (artist + " " + title).strip()
-
-
-def quality_score(quality):
-    """Orden aproximado de atractivo (mismo criterio que la Quality Ladder):
-    primero lossless y bit depth, luego bitrate. Decide qué torrents se
-    intentan resolver con el debrid cuando hay más que intentos."""
-    if not quality:
-        return 0
-    lossless = 1_000_000 if quality.get("codec") in ("flac", "alac", "wav", "aiff") else 0
-    depth = quality.get("bitDepth") or 0
-    kbps = quality.get("bitrateKbps") or 0
-    return lossless + depth * 1_000 + kbps // 32
-
-
-def quality_from_name(name):
-    """Adivina la calidad a partir del nombre del release."""
-    low = name.lower()
+def quality_from_text(text):
+    low = text.lower()
     if "24bit" in low or "24-bit" in low or "hi-res" in low or "hires" in low:
         return {"codec": "flac", "bitDepth": 24}
     if "flac" in low or "lossless" in low:
@@ -311,164 +258,122 @@ def quality_from_name(name):
     return None
 
 
-def search_torrents_csv(query):
-    url = "https://torrents-csv.com/service/search?" + urllib.parse.urlencode(
-        {"q": query, "size": MAX_RESULTS})
-    payload = fetch_json(url)
-    results = []
-    for entry in payload.get("torrents", []):
-        info_hash = (entry.get("infohash") or "").lower()
-        if len(info_hash) != 40:
-            continue
-        results.append({
-            "infoHash": info_hash,
-            "name": entry.get("name") or "",
-            "size": entry.get("size_bytes") or 0,
-            "seeders": entry.get("seeders") or 0,
-        })
-    return results
+def register_media(url, filename):
+    """Registra la URL de TorBox y devuelve un token para el proxy local."""
+    token = hashlib.sha1((url + "|" + filename).encode()).hexdigest()[:20]
+    MEDIA[token] = (url, filename)
+    if len(MEDIA) > 512:
+        MEDIA.clear()
+        MEDIA[token] = (url, filename)
+    return token
 
 
-def search_torznab(query):
-    url = "%s/api?%s" % (TORZNAB_URL, urllib.parse.urlencode(
-        {"t": "search", "q": query, "apikey": TORZNAB_KEY, "limit": MAX_RESULTS}))
-    request = urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"})
-    with urllib.request.urlopen(request, timeout=12) as response:
-        root = ET.fromstring(response.read())
-
-    ns = {"torznab": "http://torznab.com/schemas/2015/feed"}
-    results = []
-    for item in root.iter("item"):
-        title = (item.findtext("title") or "").strip()
-        magnet = ""
-        enclosure = item.find("enclosure")
-        if enclosure is not None:
-            magnet = enclosure.get("url") or ""
-        for link in item.findall("link"):
-            if (link.text or "").startswith("magnet:"):
-                magnet = link.text
-        for attr in item.findall("torznab:attr", ns):
-            if attr.get("name") == "magneturl" and attr.get("value"):
-                magnet = attr.get("value")
-
-        match = re.search(r"btih:([a-fA-F0-9]{40})", magnet)
-        if not match:
-            continue
-        size = 0
-        try:
-            size = int(item.findtext("size") or 0)
-        except ValueError:
-            pass
-        seeders = 0
-        for attr in item.findall("torznab:attr", ns):
-            if attr.get("name") == "seeders":
-                try:
-                    seeders = int(attr.get("value") or 0)
-                except ValueError:
-                    pass
-        results.append({"infoHash": match.group(1).lower(), "name": title,
-                        "size": size, "seeders": seeders})
-    return results
+def extension(name):
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
 
 
-def query_terms(track_id):
-    """Devuelve (artista, título) para poder buscar por pista y por artista."""
-    try:
-        payload = fetch_json("https://api.deezer.com/track/" + urllib.parse.quote(track_id))
-    except Exception:
-        return None, None
-    if not payload or payload.get("error"):
-        return None, None
-    return ((payload.get("artist") or {}).get("name") or "",
-            payload.get("title") or "")
+# ---------- resolución ----------
 
-
-def search(query):
-    if TORZNAB_URL and TORZNAB_KEY:
-        try:
-            return search_torznab(query)
-        except Exception as error:
-            sys.stderr.write("[indexer] torznab failed: %s\n" % error)
-            return []
-    try:
-        return search_torrents_csv(query)
-    except Exception as error:
-        sys.stderr.write("[indexer] torrents-csv failed: %s\n" % error)
+def resolve_torrent(key, torrent, artist, title, deadline):
+    """Entra al torrent y devuelve streams para los archivos que son la pista."""
+    if time.monotonic() > deadline:
+        return []
+    torrent_id = add_cached(key, torrent["infoHash"])
+    if not torrent_id:
         return []
 
+    files = torrent_files(key, torrent_id)
+    track_norm = normalize(title)
+    artist_norm = normalize(artist)
 
-def _entry(name, base_title, quality, size):
-    entry = {"name": "TorBox", "title": base_title,
-             "behaviorHints": {"filename": name}}
-    if quality:
-        quality = dict(quality)
-        quality["sizeBytes"] = size or None
-        entry["quality"] = {key: value for key, value in quality.items() if value is not None}
-    return entry
+    candidates = []
+    for index, file in enumerate(files):
+        name = file.get("name") or file.get("short_name") or ""
+        if extension(name) not in AUDIO_EXT:
+            continue
+        name_norm = normalize(name)
+        if track_norm and track_norm not in name_norm:
+            continue
+        # Si el torrent es de un artista distinto, no vale como "esa pista".
+        if artist_norm and artist_norm not in normalize(torrent["name"]) and artist_norm not in name_norm:
+            continue
+        candidates.append((index, file, name))
+
+    streams = []
+    for _, file, name in candidates[:2]:
+        if time.monotonic() > deadline:
+            break
+        url = download_url(key, torrent_id, file.get("id"))
+        if not url:
+            continue
+        quality = quality_from_text(torrent["name"] + " " + name) or {}
+        if file.get("size"):
+            quality["sizeBytes"] = file["size"]
+        token = register_media(url, file.get("short_name") or name)
+        entry = {
+            # TorBox entrega `application/octet-stream`: AVPlayer necesita el
+            # tipo correcto, así que se sirve a través del proxy del plugin.
+            "url": "http://127.0.0.1:%d/media/%s.%s"
+                   % (PORT, token, extension(name) or "bin"),
+            "name": "TorBox",
+            "title": "%s · %s" % (torrent["name"][:70], file.get("short_name") or name),
+            "behaviorHints": {"filename": file.get("name") or name},
+        }
+        if quality:
+            entry["quality"] = {k: v for k, v in quality.items() if v}
+        entry["_seeders"] = torrent["seeders"]
+        streams.append(entry)
+    return streams
 
 
-def streams_for(track_id, config):
-    artist, title = query_terms(track_id)
+def streams_for(raw_id, key, deadline):
+    artist, title = decode_track_id(raw_id)
     if not title:
         return []
 
     queries = ["%s %s" % (artist, title), "%s %s flac" % (artist, title), artist]
     merged = {}
-    for query in [q for q in queries if q.strip()]:
-        for candidate in search(query):
-            key = candidate["infoHash"]
-            if key not in merged or candidate["seeders"] > merged[key]["seeders"]:
-                merged[key] = candidate
+    for query in [q.strip() for q in queries if q.strip()]:
+        for result in search(query):
+            current = merged.get(result["infoHash"])
+            if current is None or result["seeders"] > current["seeders"]:
+                merged[result["infoHash"]] = result
 
-    debrid_key = (config.get(CONFIG_KEY) or "").strip()
-    # Los intentos de debrid se gastan en los releases más atractivos: si se
-    # resolvieran por seeders, el mejor FLAC podía quedarse sin URL.
-    ranked = sorted(
-        merged.values(),
-        key=lambda r: (quality_score(quality_from_name(r["name"])), r["seeders"]),
-        reverse=True,
-    )
-    # Las resoluciones van en paralelo: cada una son tres llamadas a TorBox y el
-    # cliente espera pocos segundos por la respuesta completa.
-    attempts = ranked[:min(DEBRID_ATTEMPTS, MAX_RESULTS)] if debrid_key else []
-    urls = {}
-    errors = {}
-    if attempts:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(attempts)) as pool:
-            futures = {
-                pool.submit(torbox_resolve, debrid_key, result["infoHash"]): result["infoHash"]
-                for result in attempts
-            }
-            for future, info_hash in futures.items():
-                try:
-                    urls[info_hash] = future.result()
-                except DebridFailure as error:
-                    errors[info_hash] = str(error)
-                except Exception as error:  # nunca tumbar la respuesta por un torrent
-                    errors[info_hash] = str(error)
+    ranked = sorted(merged.values(), key=lambda r: r["seeders"], reverse=True)[:MAX_TORRENTS]
+
+    if not key:
+        # Sin debrid solo se puede listar el hash, nunca reproducir.
+        return [{
+            "infoHash": result["infoHash"],
+            "name": "TorBox",
+            "title": "configura TorBox en el plugin (Ajustes) · " + result["name"][:90],
+            "behaviorHints": {"filename": result["name"]},
+        } for result in ranked]
 
     streams = []
-    for result in ranked[:MAX_RESULTS]:
-        quality = quality_from_name(result["name"])
-        # Si el release no nombra la pista, es un álbum o una colección: se
-        # etiqueta así para que el usuario sepa que puede sonar otra canción.
-        is_track_release = title.lower() in result["name"].lower()
-        label = ("" if is_track_release else "álbum: ") + result["name"][:110]
-        entry = _entry(result["name"], label, quality, result["size"])
-        info_hash = result["infoHash"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(resolve_torrent, key, torrent, artist, title, deadline)
+                   for torrent in ranked]
+        for future in futures:
+            try:
+                streams.extend(future.result())
+            except Exception as error:
+                sys.stderr.write("[indexer] resolve: %s\n" % error)
 
-        if not debrid_key:
-            entry["infoHash"] = info_hash
-            entry["title"] = "configura TorBox en el plugin (Ajustes) · " + label
-        elif info_hash in urls:
-            entry["url"] = urls[info_hash]
-        elif info_hash in errors:
-            entry["infoHash"] = info_hash
-            entry["title"] = "TorBox: %s · %s" % (errors[info_hash][:90], label)
-        else:
-            entry["infoHash"] = info_hash
-            entry["title"] = "TorBox: no consultado (límite por petición) · " + label
-        streams.append(entry)
+    # El plan sin cachear es lento: se avisa en lugar de dejar la hoja vacía.
+    if not streams:
+        return [{
+            "infoHash": result["infoHash"],
+            "name": "TorBox",
+            "title": "no está cacheado · " + result["name"][:90],
+            "behaviorHints": {"filename": result["name"]},
+        } for result in ranked[:2]]
+
+    streams.sort(key=lambda s: (
+        0 if (s.get("quality") or {}).get("codec") == "flac" else 1,
+        -(s.get("_seeders") or 0)))
+    for stream in streams:
+        stream.pop("_seeders", None)
     return streams
 
 
@@ -484,16 +389,93 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _media(self, token):
+        url, filename = MEDIA.get(token, (None, None))
+        if not url:
+            return self._json({"error": "token desconocido"}, 404)
+
+        ext = extension(filename)
+        upstream = urllib.request.Request(url, headers={"User-Agent": "blob-music/0.1"})
+        range_header = self.headers.get("Range")
+        if range_header:
+            upstream.add_header("Range", range_header)
+
+        try:
+            response = urllib.request.urlopen(upstream, timeout=30)
+        except Exception as error:
+            sys.stderr.write("[indexer] proxy: %s\n" % error)
+            return self._json({"error": "no se pudo abrir"}, 502)
+
+        status = 200
+        try:
+            status = response.status
+        except Exception:
+            pass
+
+        self.send_response(status)
+        self.send_header("Content-Type", CONTENT_TYPES.get(ext, "application/octet-stream"))
+        self.send_header("Accept-Ranges", "bytes")
+        for header in ("Content-Length", "Content-Range"):
+            value = response.headers.get(header)
+            if value:
+                self.send_header(header, value)
+        self.end_headers()
+
+        try:
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except Exception:
+            pass
+        finally:
+            response.close()
+
+    def do_HEAD(self):
+        path = urlparse(self.path).path
+        parts = [unquote(p) for p in path.split("/") if p]
+        if len(parts) >= 2 and parts[0] == "media":
+            url, filename = MEDIA.get(parts[1].split(".")[0], (None, None))
+            if not url:
+                return self._json({"error": "token desconocido"}, 404)
+            ext = extension(filename)
+            request = urllib.request.Request(url, method="HEAD",
+                                             headers={"User-Agent": "blob-music/0.1"})
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    self.send_response(200)
+                    self.send_header("Content-Type", CONTENT_TYPES.get(ext, "application/octet-stream"))
+                    self.send_header("Accept-Ranges", "bytes")
+                    length = response.headers.get("Content-Length")
+                    if length:
+                        self.send_header("Content-Length", length)
+                    self.end_headers()
+                    return
+            except Exception:
+                pass
+            return self._json({"error": "no se pudo abrir"}, 502)
+        self._json({"error": "not found"}, 404)
+
     def do_GET(self):
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.split("/") if p]
+
+        if len(parts) >= 2 and parts[0] == "media":
+            return self._media(parts[1].split(".")[0])
 
         if path == "/manifest.json":
             return self._json(MANIFEST)
 
         if len(parts) >= 3 and parts[0] == "stream":
-            track_id = parts[2].removesuffix(".json").removeprefix("deezer:track:")
-            return self._json({"streams": streams_for(track_id, plugin_config(self))})
+            raw_id = parts[2].removesuffix(".json")
+            deadline = time.monotonic() + BUDGET_SECONDS
+            try:
+                streams = streams_for(raw_id, torbox_key(self.headers), deadline)
+            except Exception as error:
+                sys.stderr.write("[indexer] error: %s\n" % error)
+                streams = []
+            return self._json({"streams": streams})
 
         self._json({"error": "not found"}, 404)
 

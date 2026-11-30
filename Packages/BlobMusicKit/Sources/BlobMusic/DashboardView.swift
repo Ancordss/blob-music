@@ -39,7 +39,9 @@ struct DashboardView: View {
         continueListening
 
         if model.rows.isEmpty && !model.loadingPlugins {
-          Text("Sin catálogos. Revisa que los plugins estén corriendo en Ajustes → Plugins.")
+          Text(model.plugins.isEmpty
+            ? "Sin plugins. Instala uno en Ajustes → Plugins."
+            : "Ningún catálogo respondió. Si el plugin pide una clave, configúrala en Ajustes → Plugins.")
             .font(.system(size: 13)).foregroundStyle(.secondary)
         }
 
