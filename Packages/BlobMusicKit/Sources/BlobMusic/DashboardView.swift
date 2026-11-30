@@ -1,0 +1,225 @@
+import SwiftUI
+import Core
+
+/// Primer destino y pantalla de arranque. Reúne lo que antes estaba repartido
+/// entre Descubrir y Buscar: estado de los plugins, búsqueda global, historial
+/// y las filas de catálogo. No hay pestaña "Descubrir" aparte porque sus filas
+/// son justamente lo que este dashboard muestra primero.
+struct DashboardView: View {
+  @EnvironmentObject private var model: AppModel
+  @FocusState private var searchFocused: Bool
+
+  private let previewLimit = 4
+
+  var body: some View {
+    ScrollView {
+      ContentColumn(spacing: 26) {
+        PageHeader(title: "Inicio", subtitle: subtitle) {
+          if model.loadingPlugins {
+            ProgressView().controlSize(.small)
+          }
+          Button("Recargar") { Task { await model.reloadPlugins() } }
+            .buttonStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+          Button("Ajustes") { model.nav = .settings }
+            .buttonStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+        }
+
+        GlobalSearchField(focused: $searchFocused)
+
+        pluginStatus
+
+        if !model.searchGroups.isEmpty || model.searching || !model.searchFailures.isEmpty {
+          searchResults
+        }
+
+        continueListening
+
+        if model.rows.isEmpty && !model.loadingPlugins {
+          Text("Sin catálogos. Revisa que los plugins estén corriendo en Ajustes → Plugins.")
+            .font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+
+        ForEach(model.rows) { row in
+          shelf(row)
+        }
+      }
+    }
+    .onAppear {
+      if model.consumeSearchFocus() { searchFocused = true }
+    }
+    .onChange(of: model.searchFocusTick) { _, _ in
+      if model.consumeSearchFocus() { searchFocused = true }
+    }
+  }
+
+  private var subtitle: String {
+    let enabled = model.enabledPluginCount
+    let total = model.plugins.count
+    let catalogs = model.rows.count
+    let noun = catalogs == 1 ? "catálogo" : "catálogos"
+    return "\(enabled)/\(total) plugins activos · \(catalogs) \(noun)"
+  }
+
+  private var pluginStatus: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        ForEach(model.plugins) { plugin in
+          HStack(spacing: 6) {
+            Circle()
+              .fill(plugin.enabled ? Color.green.opacity(0.9) : Color.gray.opacity(0.6))
+              .frame(width: 6, height: 6)
+            Text(plugin.manifest.name)
+              .font(.system(size: 10.5))
+              .foregroundStyle(plugin.enabled ? .primary : .secondary)
+            Text(plugin.manifest.resources.map(\.rawValue).joined(separator: " · "))
+              .font(.system(size: 9)).foregroundStyle(.tertiary)
+          }
+          .padding(.horizontal, 10).padding(.vertical, 5)
+          .background(.white.opacity(0.05), in: Capsule())
+          .help(plugin.base.absoluteString)
+        }
+        Spacer(minLength: 0)
+      }
+      ForEach(model.pluginErrors, id: \.self) { error in
+        Text(error).font(.system(size: 11)).foregroundStyle(.orange)
+      }
+    }
+  }
+
+  private var searchResults: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Text("Resultados")
+          .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        Spacer()
+        Button("Ver todo") { model.nav = .search }
+          .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+      }
+      if model.searching && model.searchGroups.isEmpty {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text("consultando \(model.plugins.count) plugins…")
+            .font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+      }
+      ForEach(model.searchGroups) { group in
+        VStack(alignment: .leading, spacing: 6) {
+          Text(group.pluginName)
+            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+          ForEach(group.items.prefix(previewLimit)) { item in
+            TrackRow(item: item, pluginId: group.pluginId)
+          }
+        }
+      }
+      ForEach(model.searchFailures, id: \.self) { id in
+        Text("búsqueda falló en \(id)").font(.system(size: 11)).foregroundStyle(.orange)
+      }
+    }
+    .card()
+  }
+
+  private var continueListening: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Continuar escuchando")
+        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+      if model.recentlyPlayed.isEmpty {
+        Text("Lo que reproduzcas aparecerá aquí.")
+          .font(.system(size: 12)).foregroundStyle(.tertiary)
+      } else {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(alignment: .top, spacing: 14) {
+            ForEach(model.recentlyPlayed) { played in
+              Button {
+                Task { await model.openRecent(played) }
+              } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                  CoverImage(url: poster(played.item.poster), size: 96, cornerRadius: 10)
+                  Text(played.item.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                  Text(played.item.artist ?? played.pluginId ?? "")
+                    .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(width: 96)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          .padding(.vertical, 2)
+        }
+      }
+    }
+  }
+
+  private func shelf(_ row: CatalogRow) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(row.title)
+        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(alignment: .top, spacing: 14) {
+          ForEach(row.items) { item in
+            Button {
+              Task { await model.open(item, pluginId: row.pluginId) }
+            } label: {
+              VStack(alignment: .leading, spacing: 6) {
+                CoverImage(url: poster(item.poster), size: 132, cornerRadius: 12)
+                Text(item.name)
+                  .font(.system(size: 12, weight: .medium))
+                  .lineLimit(1)
+                Text(item.artist ?? item.album ?? item.type)
+                  .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+              }
+              .frame(width: 132)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(.vertical, 2)
+      }
+    }
+  }
+
+  private func poster(_ raw: String?) -> URL? {
+    guard let raw, let url = URL(string: raw) else { return nil }
+    return url
+  }
+}
+
+/// Fila compacta de resultados, reutilizada por el dashboard y la búsqueda.
+struct TrackRow: View {
+  @EnvironmentObject private var model: AppModel
+  let item: PluginItems.Item
+  let pluginId: String
+
+  var body: some View {
+    Button {
+      Task { await model.open(item, pluginId: pluginId) }
+    } label: {
+      HStack(spacing: 10) {
+        CoverImage(url: item.poster.flatMap(URL.init(string:)), size: 36, cornerRadius: 6)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+          Text(secondary)
+            .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.right")
+          .font(.system(size: 9)).foregroundStyle(.tertiary)
+      }
+      .padding(.vertical, 4)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var secondary: String {
+    let parts = [item.artist, item.album].compactMap { $0 }
+    return parts.isEmpty ? pluginId : parts.joined(separator: " · ")
+  }
+}

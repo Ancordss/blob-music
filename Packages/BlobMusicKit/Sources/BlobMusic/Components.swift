@@ -1,0 +1,119 @@
+import SwiftUI
+
+/// Cabecera de sección con el mismo peso tipográfico en todas las pantallas.
+struct PageHeader<Trailing: View>: View {
+  let title: String
+  var subtitle: String?
+  @ViewBuilder var trailing: Trailing
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 12) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).font(.system(size: 28, weight: .semibold))
+        if let subtitle {
+          Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+      }
+      Spacer(minLength: 0)
+      trailing
+    }
+  }
+}
+
+extension PageHeader where Trailing == EmptyView {
+  init(title: String, subtitle: String? = nil) {
+    self.init(title: title, subtitle: subtitle) { EmptyView() }
+  }
+}
+
+/// Carátula con degradado de reserva: nunca queda un hueco blanco mientras
+/// `AsyncImage` carga o si el plugin no publicó poster.
+struct CoverImage: View {
+  let url: URL?
+  let size: CGFloat
+  var cornerRadius: CGFloat = 8
+
+  var body: some View {
+    Group {
+      if let url {
+        AsyncImage(url: url) { phase in
+          switch phase {
+          case .success(let image):
+            image.resizable().scaledToFill()
+          default:
+            fallback
+          }
+        }
+      } else {
+        fallback
+      }
+    }
+    .frame(width: size, height: size)
+    .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+    .overlay {
+      RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(.white.opacity(0.08))
+    }
+  }
+
+  private var fallback: some View {
+    LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.04)],
+                   startPoint: .topLeading, endPoint: .bottomTrailing)
+      .overlay {
+        Image(systemName: "music.note")
+          .font(.system(size: size * 0.28))
+          .foregroundStyle(.white.opacity(0.35))
+      }
+  }
+}
+
+extension View {
+  /// Tarjeta translúcida común a Ajustes e Inicio.
+  func card(padding: CGFloat = 16) -> some View {
+    self
+      .padding(padding)
+      .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+      .overlay {
+        RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.07))
+      }
+  }
+}
+
+/// Campo de búsqueda global: el mismo control en el dashboard y en Buscar, con
+/// el atajo `⌘F` enfocándolo desde cualquier sección.
+struct GlobalSearchField: View {
+  @EnvironmentObject private var model: AppModel
+  var focused: FocusState<Bool>.Binding
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass")
+        .font(.system(size: 15)).foregroundStyle(.secondary)
+      TextField("Busca una canción, un artista…", text: $model.query)
+        .textFieldStyle(.plain)
+        .font(.system(size: 15))
+        .focused(focused)
+        .onSubmit { Task { await model.runSearch() } }
+      if model.searching {
+        ProgressView().controlSize(.small)
+      }
+      if !model.query.isEmpty {
+        Button { model.clearSearch() } label: {
+          Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+        }
+        .buttonStyle(.plain)
+      }
+      Text("⌘F")
+        .font(.system(size: 9).weight(.medium))
+        .foregroundStyle(.tertiary)
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+    }
+    .padding(.horizontal, 14)
+    .frame(height: 46)
+    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+    .overlay {
+      RoundedRectangle(cornerRadius: 13)
+        .strokeBorder(.white.opacity(focused.wrappedValue ? 0.28 : 0.09))
+    }
+  }
+}

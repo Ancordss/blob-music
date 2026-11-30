@@ -1,30 +1,13 @@
 import SwiftUI
 
+/// Pantalla del reproductor. Comparte márgenes y ancho con el resto de
+/// secciones (y con el dock) para que el rail no desplace el contenido.
 struct PlayerView: View {
   @EnvironmentObject private var model: AppModel
 
   var body: some View {
-    ZStack {
-      ArtworkBackdrop(tint: model.currentTint)
-      HStack(spacing: 0) {
-        Rail()
-        VStack(spacing: 0) {
-          switch model.nav {
-          case 0: playerScreen
-          case 1: DiscoverView()
-          case 2: SearchView()
-          default: PluginsView()
-          }
-        }
-      }
-      if model.selected != nil {
-        StreamSheet()
-      }
-    }
-  }
-
-  private var playerScreen: some View {
     VStack(spacing: 0) {
+      topBar
       modePicker
       Group {
         switch model.mode {
@@ -37,6 +20,22 @@ struct PlayerView: View {
       TransportControls()
       TransportDock()
     }
+    .padding(.horizontal, Metrics.contentPadding)
+    .frame(maxWidth: Metrics.contentMaxWidth, maxHeight: .infinity)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var topBar: some View {
+    HStack(alignment: .firstTextBaseline) {
+      Text("Reproductor")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.secondary)
+      Text(model.sourceLabel)
+        .font(.system(size: 10))
+        .foregroundStyle(.tertiary)
+      Spacer()
+    }
+    .padding(.top, 18)
   }
 
   private var modePicker: some View {
@@ -56,22 +55,36 @@ struct PlayerView: View {
       .background(.white.opacity(0.07), in: Capsule())
       Spacer()
     }
-    .padding(.top, 18)
+    .padding(.top, 10)
   }
 
   private var queueList: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Reproducido").font(.system(size: 22, weight: .semibold))
-      if model.history.isEmpty {
+      if model.recentlyPlayed.isEmpty {
         Text("Todavía no has reproducido nada").font(.system(size: 13)).foregroundStyle(.secondary)
       } else {
-        ForEach(Array(model.history.enumerated().reversed()), id: \.offset) { index, title in
-          HStack {
-            Text("\(index + 1)").foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
-            Text(title)
+        ForEach(Array(model.recentlyPlayed.enumerated()), id: \.element.id) { index, played in
+          HStack(spacing: 10) {
+            Text("\(model.recentlyPlayed.count - index)")
+              .foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+            CoverImage(url: played.item.poster.flatMap(URL.init(string:)),
+                       size: 34, cornerRadius: 6)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(played.item.name).lineLimit(1)
+              Text(played.item.artist ?? played.pluginId ?? "")
+                .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+            }
             Spacer()
+            Button {
+              Task { await model.openRecent(played) }
+            } label: {
+              Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
           }
-          Divider()
+          Divider().opacity(0.4)
         }
       }
       Spacer()
@@ -79,39 +92,5 @@ struct PlayerView: View {
     .frame(maxWidth: 560)
     .frame(maxHeight: .infinity)
     .padding(.top, 40)
-  }
-}
-
-private struct Rail: View {
-  @EnvironmentObject private var model: AppModel
-
-  private let icons = ["play.circle", "square.grid.2x2", "magnifyingglass", "puzzlepiece.extension"]
-  private let labels = ["Reproductor", "Descubrir", "Buscar", "Plugins"]
-
-  var body: some View {
-    VStack(spacing: 6) {
-      ForEach(0..<icons.count, id: \.self) { index in
-        Button { model.nav = index } label: {
-          Image(systemName: icons[index])
-            .font(.system(size: 15))
-            .frame(width: 38, height: 38)
-            .background(model.nav == index ? Color.white.opacity(0.12) : .clear,
-                        in: RoundedRectangle(cornerRadius: 11))
-            .foregroundStyle(model.nav == index ? .primary : .secondary)
-        }
-        .buttonStyle(.plain)
-        .help(labels[index])
-      }
-      Spacer()
-      Circle()
-        .fill(model.torboxToken.isEmpty ? Color.orange : Color.green)
-        .frame(width: 7, height: 7)
-        .padding(.bottom, 10)
-        .help(model.debridStatus)
-    }
-    .padding(.top, 56)
-    .frame(width: 64)
-    .background(.ultraThinMaterial)
-    .overlay(alignment: .trailing) { Divider() }
   }
 }

@@ -40,7 +40,6 @@ struct WaveformScrubber: View {
       .foregroundStyle(.tertiary)
       .frame(maxWidth: 560)
     }
-    .padding(.horizontal, 24)
   }
 
   private var progress: Double {

@@ -33,17 +33,22 @@ struct StreamSheet: View {
         }
 
         ForEach(model.streams, id: \.self) { candidate in
+          let playable = candidate.entry.url != nil
           HStack(spacing: 12) {
             Text(String(candidate.pluginId.prefix(2)).uppercased())
               .font(.system(size: 9)).frame(width: 24, height: 24)
               .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 2) {
               Text(candidate.label).font(.system(size: 12.5))
-              Text(candidate.entry.url ?? candidate.entry.infoHash ?? "—")
+              Text(candidate.entry.url.map(Self.withoutQuery) ?? candidate.entry.infoHash ?? "—")
                 .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
+              if !playable {
+                Text("torrent sin resolver: el plugin debe entregar la URL (configura su debrid en Ajustes)")
+                  .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.9)).lineLimit(1)
+              }
             }
             Spacer()
-            Text(candidate.entry.url == nil ? "torbox" : "directo")
+            Text(playable ? "directo" : "torrent")
               .font(.system(size: 9)).foregroundStyle(.secondary)
             Button {
               Task { await model.play(candidate) }
@@ -51,7 +56,7 @@ struct StreamSheet: View {
               Image(systemName: "play.fill").font(.system(size: 11))
             }
             .buttonStyle(.borderedProminent)
-            .disabled(model.resolving)
+            .disabled(!playable)
           }
           .padding(10)
           .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
@@ -69,5 +74,17 @@ struct StreamSheet: View {
       .transition(.move(edge: .bottom).combined(with: .opacity))
     }
     .animation(.easeOut(duration: 0.2), value: model.streams.count)
+  }
+
+  /// Las URLs de debrid llevan la clave en la query (`?token=…`): en pantalla
+  /// se muestra origen y ruta, nunca el secreto.
+  private static func withoutQuery(_ raw: String) -> String {
+    guard let url = URL(string: raw),
+          var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+      return raw
+    }
+    components.query = nil
+    components.fragment = nil
+    return (components.host ?? "") + components.path
   }
 }
