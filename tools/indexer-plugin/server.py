@@ -57,13 +57,13 @@ def load_dotenv():
 load_dotenv()
 
 ENV_TORBOX = os.environ.get("TORBOX_API_KEY", "")
-MAX_TORRENTS = int(os.environ.get("INDEXER_MAX_TORRENTS", "4"))
+MAX_TORRENTS = int(os.environ.get("INDEXER_MAX_TORRENTS", "6"))
 BUDGET_SECONDS = float(os.environ.get("INDEXER_BUDGET", "12"))
 AUDIO_EXT = {"flac", "alac", "m4a", "mp3", "wav", "aiff", "aif", "opus", "ogg"}
 
 MANIFEST = {
     "id": "org.blobmusic.indexer",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "name": "Indexer de audio",
     "description": "Busca la pista en torrents y la entrega resuelta con tu debrid",
     "resources": ["stream"],
@@ -76,6 +76,7 @@ MANIFEST = {
 }
 
 _cache = {}
+_library_cache = {}
 MEDIA = {}   # token -> (url, filename)
 CONTENT_TYPES = {
     "flac": "audio/flac", "mp3": "audio/mpeg", "m4a": "audio/mp4",
@@ -276,6 +277,65 @@ def download_url(key, torrent_id, file_id):
     return None
 
 
+def library_index(key):
+    """Torrents que ya están en la cuenta de TorBox, cacheados unos minutos."""
+    cache_key = "mylist:" + hashlib.sha1(key.encode()).hexdigest()[:10]
+    cached = _library_cache.get(cache_key)
+    if cached and time.time() - cached[0] < 90:
+        return cached[1]
+    status, payload = torbox(key, "GET", "torrents/mylist",
+                             params={"bypass_cache": "true"}, timeout=15)
+    torrents = payload.get("data") if 200 <= status < 300 else []
+    if not isinstance(torrents, list):
+        torrents = []
+    _library_cache[cache_key] = (time.time(), torrents)
+    if not torrents:
+        sys.stderr.write("[indexer] biblioteca TorBox vacía o inaccesible\n")
+    return torrents
+
+
+def library_streams(key, artist, title, deadline):
+    """Busca la pista entre lo ya descargado en TorBox. Instantáneo y siempre disponible."""
+    if not key:
+        return []
+    artist_norm = normalize(artist)
+    title_norm = normalize(title)
+    streams = []
+    for torrent in library_index(key):
+        if time.monotonic() > deadline or len(streams) >= 3:
+            break
+        torrent_norm = normalize(torrent.get("name") or "")
+        for file in torrent.get("files") or []:
+            name = file.get("name") or file.get("short_name") or ""
+            if extension(name) not in AUDIO_EXT:
+                continue
+            name_norm = normalize(name)
+            if title_norm not in name_norm:
+                continue
+            if artist_norm and artist_norm not in name_norm and artist_norm not in torrent_norm:
+                continue
+            url = download_url(key, torrent.get("id"), file.get("id"))
+            if not url:
+                continue
+            quality = quality_from_text(name) or {}
+            if file.get("size"):
+                quality["sizeBytes"] = file["size"]
+            token = register_media(url, file.get("short_name") or name)
+            entry = {
+                "url": "http://127.0.0.1:%d/media/%s.%s"
+                       % (PORT, token, extension(name) or "bin"),
+                "name": "Tu biblioteca",
+                "title": "ya descargado en TorBox · " + name[:80],
+                "behaviorHints": {"filename": name},
+            }
+            if quality:
+                entry["quality"] = {k: v for k, v in quality.items() if v}
+            entry["_seeders"] = 10 ** 6
+            streams.append(entry)
+            break
+    return streams
+
+
 # ---------- calidad ----------
 
 def quality_from_text(text):
@@ -390,7 +450,8 @@ def streams_for(raw_id, key, deadline):
     # torrents-csv es difuso: "Adela" trae un documental de 1978 y un libro de
     # ética. Solo pasan los releases cuyo nombre contiene al artista.
     plausible = [r for r in merged.values()
-                 if not artist_norm or artist_norm in normalize(r["name"])]
+                 if (artist_norm and artist_norm in normalize(r["name"]))
+                 or (title_norm and title_norm in normalize(r["name"]))]
     if not plausible:
         return []
 
@@ -398,6 +459,7 @@ def streams_for(raw_id, key, deadline):
 
     if not key:
         # Sin debrid solo se puede listar el hash, nunca reproducir.
+        ranked = [r for r in ranked if artist_norm in normalize(r["name"])] or ranked
         return [{
             "infoHash": result["infoHash"],
             "name": "TorBox",
@@ -405,7 +467,7 @@ def streams_for(raw_id, key, deadline):
             "behaviorHints": {"filename": result["name"]},
         } for result in ranked]
 
-    streams = []
+    streams = library_streams(key, artist, title, deadline)
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(resolve_torrent, key, torrent, artist, title, deadline)
                    for torrent in ranked]
