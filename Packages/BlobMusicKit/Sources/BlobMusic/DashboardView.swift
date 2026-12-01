@@ -213,6 +213,7 @@ struct DashboardView: View {
                 .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
+              .itemMenu(played.item, pluginId: played.pluginId)
             }
           }
           .padding(.vertical, 2)
@@ -249,6 +250,7 @@ struct DashboardView: View {
             }
             .buttonStyle(.plain)
             .hoverLift()
+            .itemMenu(item, pluginId: row.pluginId)
           }
         }
         .padding(.vertical, 2)
@@ -277,11 +279,13 @@ struct MediaRow: View {
         content(icon: "square.stack")
       }
       .buttonStyle(.plain)
+      .itemMenu(item, pluginId: pluginId)
     case "artist":
       Button { Task { await model.openArtist(item, pluginId: pluginId) } } label: {
         content(icon: "person")
       }
       .buttonStyle(.plain)
+      .itemMenu(item, pluginId: pluginId)
     default:
       TrackRow(item: item, pluginId: pluginId)
     }
@@ -334,26 +338,7 @@ struct TrackRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .contextMenu {
-      Button("Reproducir ahora") {
-        Task { await model.open(item, pluginId: pluginId) }
-      }
-      Button("Añadir a la cola") {
-        model.enqueue(item)
-      }
-      Divider()
-      Menu("Añadir a playlist") {
-        ForEach(model.playlists) { playlist in
-          Button(playlist.name) {
-            model.addToPlaylist(playlist.id, item: item, pluginId: pluginId)
-          }
-        }
-        if !model.playlists.isEmpty { Divider() }
-        Button("Nueva playlist…") {
-          model.beginPlaylist(with: item, pluginId: pluginId)
-        }
-      }
-    }
+    .itemMenu(item, pluginId: pluginId)
   }
 
   private var secondary: String {

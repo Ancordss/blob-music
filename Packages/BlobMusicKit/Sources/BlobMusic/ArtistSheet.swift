@@ -53,6 +53,7 @@ struct ArtistSheet: View {
                     .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  .itemMenu(album, pluginId: model.artistPluginId)
                 }
               }
               .padding(.vertical, 2)
@@ -88,6 +89,7 @@ struct ArtistSheet: View {
                     .contentShape(RoundedRectangle(cornerRadius: 10))
                   }
                   .buttonStyle(.plain)
+                  .itemMenu(track, pluginId: model.artistPluginId)
                 }
               }
             }

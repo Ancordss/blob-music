@@ -79,6 +79,7 @@ struct PlaylistSheet: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .itemMenu(entry.item, pluginId: entry.pluginId)
 
       Button {
         model.removeFromPlaylist(playlist.id, entryId: entry.id)

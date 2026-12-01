@@ -84,5 +84,6 @@ struct AlbumSheet: View {
       .contentShape(RoundedRectangle(cornerRadius: 10))
     }
     .buttonStyle(.plain)
+    .itemMenu(track, pluginId: model.albumPluginId)
   }
 }

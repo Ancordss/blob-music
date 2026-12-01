@@ -1,4 +1,5 @@
 import SwiftUI
+import Core
 
 /// Cabecera de sección con el mismo peso tipográfico en todas las pantallas.
 struct PageHeader<Trailing: View>: View {
@@ -195,4 +196,43 @@ private struct HoverLift: ViewModifier {
 
 extension View {
   func hoverLift() -> some View { modifier(HoverLift()) }
+}
+
+/// Menú contextual común para cualquier pista, álbum o artista.
+struct ItemContextMenu: ViewModifier {
+  @EnvironmentObject private var model: AppModel
+  let item: PluginItems.Item
+  let pluginId: String?
+
+  func body(content: Content) -> some View {
+    content.contextMenu {
+      switch item.type {
+      case "album":
+        Button("Abrir álbum") { Task { await model.openAlbum(item, pluginId: pluginId) } }
+      case "artist":
+        Button("Abrir artista") { Task { await model.openArtist(item, pluginId: pluginId) } }
+      default:
+        Button("Reproducir ahora") { Task { await model.open(item, pluginId: pluginId) } }
+        Button("Añadir a la cola") { model.enqueue(item) }
+        Divider()
+        Menu("Añadir a playlist") {
+          ForEach(model.playlists) { playlist in
+            Button(playlist.name) {
+              model.addToPlaylist(playlist.id, item: item, pluginId: pluginId ?? "")
+            }
+          }
+          if !model.playlists.isEmpty { Divider() }
+          Button("Nueva playlist…") {
+            model.beginPlaylist(with: item, pluginId: pluginId)
+          }
+        }
+      }
+    }
+  }
+}
+
+extension View {
+  func itemMenu(_ item: PluginItems.Item, pluginId: String?) -> some View {
+    modifier(ItemContextMenu(item: item, pluginId: pluginId))
+  }
 }
