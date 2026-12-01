@@ -409,7 +409,7 @@ final class AppModel: ObservableObject {
                                                type: catalog.type, id: catalog.id, skip: 0)
           guard !page.items.isEmpty else { continue }
           collected.append(CatalogRow(
-            id: "\(plugin.id)::\(catalog.id)",
+            id: "\(plugin.id)::\(catalog.type)::\(catalog.id)",
             pluginId: plugin.id,
             title: "\(catalog.name ?? catalog.id) · \(plugin.manifest.name)",
             items: page.items))
