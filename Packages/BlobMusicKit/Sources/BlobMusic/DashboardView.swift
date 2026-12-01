@@ -86,7 +86,7 @@ struct DashboardView: View {
         }
       }
     }
-    .task {
+    .task(id: model.plugins.count) {
       if model.forYou.isEmpty && model.profile.onboardingDone {
         await model.loadForYou()
       }

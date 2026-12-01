@@ -207,7 +207,8 @@ final class AppModel: ObservableObject {
     var picked: [PluginItems.Item] = []
     var seen = Set<String>()
 
-    for genre in profile.genres.prefix(2) {
+    let preferredGenres = profile.genres.isEmpty ? [activeGenre] : profile.genres
+    for genre in preferredGenres.prefix(2) {
       let response = try? await client.catalog(from: target, type: "track", id: "genre",
                                                extra: "genre", value: genre, timeout: 20)
       for item in (response?.items ?? []).shuffled().prefix(7) {
@@ -355,6 +356,7 @@ final class AppModel: ObservableObject {
     await loadCatalogs()
     loadingPlugins = false
     if onboardingVisible { await loadSuggestedArtists() }
+    if profile.onboardingDone && forYou.isEmpty { await loadForYou() }
   }
 
   func addPlugin(_ raw: String) async {

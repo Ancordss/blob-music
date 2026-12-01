@@ -113,6 +113,7 @@ MANIFEST = {
     "types": ["track"],
     "catalogs": [
         {"type": "track", "id": "chart", "name": "Top mundial"},
+        {"type": "track", "id": "country", "name": "Top en Guatemala"},
         {"type": "track", "id": "search", "name": "Buscar en Last.fm",
          "extra": [{"name": "search", "isRequired": True}]},
         {"type": "album", "id": "top", "name": "Top álbumes"},
@@ -623,6 +624,22 @@ def as_item(artist, title, images=None):
     }
 
 
+def country_chart(key, country="Guatemala", limit=24):
+    try:
+        payload = api(key, "geo.gettoptracks", country=country, limit=limit)
+        tracks = ((payload.get("tracks") or {}).get("track") or [])
+    except Exception:
+        tracks = []
+    items = []
+    for track in tracks:
+        name = track.get("name")
+        raw_artist = track.get("artist")
+        who = (raw_artist.get("name") if isinstance(raw_artist, dict) else raw_artist) or "?"
+        if name:
+            items.append(as_item(who, name))
+    return with_art(items)
+
+
 def chart(key, limit=24):
     payload = api(key, "chart.gettoptracks", limit=limit)
     tracks = (payload.get("tracks") or {}).get("track") or []
@@ -761,6 +778,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not value:
                         return self._json({"metas": []})
                     return self._json({"metas": album_tracks(key, value)})
+                if catalog_id == "country":
+                    return self._json({"metas": country_chart(key)})
                 if catalog_id == "genre":
                     value = extra.split("=", 1)[1] if "=" in extra else ""
                     if not value:
