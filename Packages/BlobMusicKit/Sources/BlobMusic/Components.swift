@@ -174,3 +174,25 @@ extension View {
     modifier(GlassPanel(base: base, tint: tint, corner: corner))
   }
 }
+
+
+/// Elevación suave al pasar el ratón, para tarjetas y portadas.
+private final class HoverBox: ObservableObject {
+  @Published var hovering = false
+}
+
+private struct HoverLift: ViewModifier {
+  @StateObject private var box = HoverBox()
+
+  func body(content: Content) -> some View {
+    content
+      .scaleEffect(box.hovering ? 1.015 : 1)
+      .shadow(color: .black.opacity(box.hovering ? 0.22 : 0), radius: 14, y: 6)
+      .onHover { box.hovering = $0 }
+      .animation(.easeOut(duration: 0.16), value: box.hovering)
+  }
+}
+
+extension View {
+  func hoverLift() -> some View { modifier(HoverLift()) }
+}

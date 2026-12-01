@@ -79,6 +79,9 @@ struct CoverStage: View {
         placeholder
       }
     }
+    .id(model.selected?.poster ?? model.nowTitle)
+    .transition(.opacity)
+    .animation(.easeInOut(duration: 0.38), value: model.selected?.poster)
     .frame(width: side, height: side)
     .clipShape(RoundedRectangle(cornerRadius: 22))
     .overlay {

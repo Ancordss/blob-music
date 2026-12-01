@@ -58,6 +58,7 @@ struct AlbumSheet: View {
         .glassPanel(base: model.backdropBase, tint: model.currentTint)
         .padding(20)
       }
+      .transition(.move(edge: .bottom).combined(with: .opacity))
     }
   }
 

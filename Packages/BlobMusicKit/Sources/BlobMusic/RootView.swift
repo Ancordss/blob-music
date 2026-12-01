@@ -44,6 +44,8 @@ struct RootView: View {
           case .settings: SettingsView()
           }
         }
+        .id(model.nav)
+        .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
       if model.showStreams {
@@ -62,6 +64,12 @@ struct RootView: View {
         ArtistSheet()
       }
     }
+    .animation(.easeInOut(duration: 0.22), value: model.nav)
+    .animation(.easeOut(duration: 0.24), value: model.showStreams)
+    .animation(.easeOut(duration: 0.24), value: model.playlistDetail)
+    .animation(.easeOut(duration: 0.24), value: model.showAddToPlaylist)
+    .animation(.easeOut(duration: 0.24), value: model.albumDetail)
+    .animation(.easeOut(duration: 0.24), value: model.artistDetail)
     .alert("Nueva playlist", isPresented: $model.showNewPlaylist) {
       TextField("Nombre", text: $model.newPlaylistName)
       Button("Crear") { model.createPlaylist() }

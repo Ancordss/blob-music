@@ -68,6 +68,7 @@ struct AddToPlaylistSheet: View {
       .glassPanel(base: model.backdropBase, tint: model.currentTint)
       .padding(20)
     }
+    .transition(.move(edge: .bottom).combined(with: .opacity))
   }
 
   private func add(to playlist: Playlist) {

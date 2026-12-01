@@ -95,6 +95,7 @@ struct DashboardView: View {
                 .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
+              .hoverLift()
             }
           }
           .padding(.vertical, 2)
@@ -207,6 +208,7 @@ struct DashboardView: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .hoverLift()
           }
         }
         .padding(.vertical, 2)

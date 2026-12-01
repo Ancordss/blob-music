@@ -554,8 +554,10 @@ final class AppModel: ObservableObject {
   }
 
   func toggleFocus() {
-    focusMode.toggle()
-    if focusMode { nav = .player }
+    withAnimation(.easeInOut(duration: 0.28)) {
+      focusMode.toggle()
+      if focusMode { nav = .player }
+    }
   }
 
   func focusSearch() {
