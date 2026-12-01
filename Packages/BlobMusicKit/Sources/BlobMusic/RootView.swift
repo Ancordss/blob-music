@@ -33,7 +33,9 @@ struct RootView: View {
     ZStack {
       ArtworkBackdrop(tint: model.currentTint, base: model.backdropBase)
       HStack(spacing: 0) {
-        Rail()
+        if !model.focusMode {
+          Rail()
+        }
         Group {
           switch model.nav {
           case .home: DashboardView()
@@ -75,7 +77,7 @@ private struct Rail: View {
 
   var body: some View {
     VStack(spacing: 5) {
-      ForEach(Destination.allCases) { destination in
+      ForEach(Destination.allCases.filter { $0 != .settings }) { destination in
         Button {
           model.nav = destination
         } label: {
@@ -94,11 +96,20 @@ private struct Rail: View {
         .help(destination.title)
       }
       Spacer()
-      Text("⌘,")
-        .font(.system(size: 9))
-        .foregroundStyle(.tertiary)
-        .padding(.bottom, 12)
-        .help("Ajustes (⌘,)")
+      Button {
+        model.nav = .settings
+      } label: {
+        Image(systemName: "gearshape")
+          .font(.system(size: 15))
+          .frame(width: 38, height: 38)
+          .background(model.nav == .settings ? Color.primary.opacity(0.11) : .clear,
+                      in: RoundedRectangle(cornerRadius: 10))
+          .foregroundStyle(model.nav == .settings ? Color.primary : Color.secondary)
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+      .padding(.bottom, 14)
+      .help("Ajustes (⌘,)")
     }
     .padding(.top, 34)
     .frame(width: Metrics.railWidth)

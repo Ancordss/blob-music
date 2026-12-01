@@ -14,7 +14,7 @@ struct DashboardView: View {
   var body: some View {
     ScrollView {
       ContentColumn(spacing: 26) {
-        PageHeader(title: "Inicio", subtitle: subtitle) {
+        PageHeader(title: "Inicio") {
           if model.loadingPlugins {
             ProgressView().controlSize(.small)
           }
@@ -29,8 +29,6 @@ struct DashboardView: View {
         }
 
         GlobalSearchField(focused: $searchFocused)
-
-        pluginStatus
 
         if !model.searchGroups.isEmpty || model.searching || !model.searchFailures.isEmpty {
           searchResults
@@ -102,40 +100,6 @@ struct DashboardView: View {
           .padding(.vertical, 2)
         }
         .defaultScrollAnchor(.leading)
-      }
-    }
-  }
-
-  private var subtitle: String {
-    let enabled = model.enabledPluginCount
-    let total = model.plugins.count
-    let catalogs = model.rows.count
-    let noun = catalogs == 1 ? "catálogo" : "catálogos"
-    return "\(enabled)/\(total) plugins activos · \(catalogs) \(noun)"
-  }
-
-  private var pluginStatus: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        ForEach(model.plugins) { plugin in
-          HStack(spacing: 6) {
-            Circle()
-              .fill(plugin.enabled ? Color.green.opacity(0.9) : Color.gray.opacity(0.6))
-              .frame(width: 6, height: 6)
-            Text(plugin.manifest.name)
-              .font(.system(size: 10.5))
-              .foregroundStyle(plugin.enabled ? .primary : .secondary)
-            Text(plugin.manifest.resources.map(\.rawValue).joined(separator: " · "))
-              .font(.system(size: 9)).foregroundStyle(.tertiary)
-          }
-          .padding(.horizontal, 10).padding(.vertical, 5)
-          .background(.white.opacity(0.05), in: Capsule())
-          .help(plugin.base.absoluteString)
-        }
-        Spacer(minLength: 0)
-      }
-      ForEach(model.pluginErrors, id: \.self) { error in
-        Text(error).font(.system(size: 11)).foregroundStyle(.orange)
       }
     }
   }

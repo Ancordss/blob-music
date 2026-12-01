@@ -47,10 +47,11 @@ final class ArtLoader: ObservableObject {
 struct CoverStage: View {
   @EnvironmentObject private var model: AppModel
   @StateObject private var art = ArtLoader()
+  var maxSide: CGFloat = 430
 
   var body: some View {
     GeometryReader { geometry in
-      let side = max(160, min(geometry.size.height * 0.52, geometry.size.width - 120, 430))
+      let side = max(160, min(geometry.size.height * 0.52, geometry.size.width - 120, maxSide))
       VStack(spacing: 0) {
         Spacer(minLength: 0)
         cover(side: side)

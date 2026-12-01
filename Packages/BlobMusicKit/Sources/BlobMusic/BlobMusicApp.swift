@@ -18,6 +18,10 @@ struct BlobMusicApp: App {
         Button("Ajustes…") { model.nav = .settings }
           .keyboardShortcut(",", modifiers: .command)
       }
+      CommandGroup(after: .appSettings) {
+        Button("Modo enfoque") { model.toggleFocus() }
+          .keyboardShortcut("f", modifiers: [.command, .shift])
+      }
       CommandGroup(after: .textEditing) {
         Button("Buscar…") { model.focusSearch() }
           .keyboardShortcut("f", modifiers: .command)

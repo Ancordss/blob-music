@@ -8,14 +8,17 @@ struct PlayerView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      topBar
-      modePicker
+      if !model.focusMode {
+        topBar
+        modePicker
+      }
       Group {
         switch model.mode {
         case .art:
           ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 20) {
-              CoverStage().frame(height: 430)
+              CoverStage(maxSide: model.focusMode ? 560 : 430)
+                .frame(height: model.focusMode ? 560 : 430)
               infoShelves
             }
             .padding(.bottom, 12)
@@ -28,6 +31,23 @@ struct PlayerView: View {
       TransportControls()
       TransportDock()
     }
+    .overlay(alignment: .topTrailing) {
+      if model.focusMode {
+        Button {
+          model.focusMode = false
+        } label: {
+          Image(systemName: "arrow.down.right.and.arrow.up.left")
+            .font(.system(size: 12, weight: .medium))
+            .padding(9)
+            .background(Color.primary.opacity(0.08), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 16)
+        .padding(.trailing, 6)
+        .help("Salir del modo enfoque (Esc)")
+      }
+    }
+    .onExitCommand { model.focusMode = false }
     .padding(.horizontal, Metrics.contentPadding)
     .frame(maxWidth: Metrics.contentMaxWidth, maxHeight: .infinity)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,6 +62,17 @@ struct PlayerView: View {
         .font(.system(size: 10))
         .foregroundStyle(.tertiary)
       Spacer()
+      Button {
+        model.toggleFocus()
+      } label: {
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+          .font(.system(size: 12, weight: .medium))
+          .padding(7)
+          .background(Color.primary.opacity(0.07), in: Circle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Modo enfoque")
+      .help("Modo enfoque: solo la música (⇧⌘F)")
     }
     .padding(.top, 18)
   }

@@ -117,6 +117,8 @@ final class AppModel: ObservableObject {
   @Published var streamsLoading = false
   /// La hoja de fuentes solo aparece si se pide (o si no hay nada reproducible).
   @Published var showStreams = false
+  /// Modo enfocado: solo la música (sin rail ni barras).
+  @Published var focusMode = false
   private var autoStarted = false
   private var attemptedSources = Set<String>()
 
@@ -549,6 +551,11 @@ final class AppModel: ObservableObject {
     query = ""
     searchGroups = []
     searchFailures = []
+  }
+
+  func toggleFocus() {
+    focusMode.toggle()
+    if focusMode { nav = .player }
   }
 
   func focusSearch() {
