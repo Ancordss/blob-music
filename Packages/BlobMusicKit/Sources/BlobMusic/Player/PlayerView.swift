@@ -29,7 +29,11 @@ struct PlayerView: View {
       }
       WaveformScrubber()
       TransportControls()
-      TransportDock()
+      if model.focusMode {
+        Spacer().frame(height: 24)
+      } else {
+        TransportDock()
+      }
     }
     .overlay(alignment: .topTrailing) {
       if model.focusMode {
