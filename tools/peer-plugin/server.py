@@ -39,13 +39,13 @@ CONTENT_TYPES = {
 }
 
 MANIFEST = {
-    "id": "org.blobmusic.soulseek",
+    "id": "org.blobmusic.demo.peer",
     "version": "1.0.0",
-    "name": "Soulseek",
-    "description": "Descarga la pista de Soulseek con tu daemon slskd",
+    "name": "Demo Peer Source",
+    "description": "Downloads tracks from the Soulseek network through your own slskd daemon.",
     "resources": ["stream"],
     "types": ["track"],
-    "idPrefixes": ["lastfm:"],
+    "idPrefixes": ["lastfm:", "deezer:"],
     "configUrl": "/",
 }
 
@@ -151,15 +151,23 @@ def settings():
 
 
 def decode_track_id(raw):
-    token = raw.split(":", 1)[1] if raw.startswith("lastfm:") else ""
-    if not token:
-        return None, None
-    try:
-        decoded = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+    """Any id with a base64url `artist|title` segment -> (artist, title).
+
+    Supports `lastfm:<b64>` and `deezer:track:<i>:<i>:<i>:<b64>`.
+    """
+    for token in raw.split(":")[1:]:
+        try:
+            decoded = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+        except Exception:
+            continue
+        if "|" not in decoded:
+            continue
         artist, title = decoded.split("|", 1)
-        return artist.strip(), title.strip()
-    except Exception:
-        return None, None
+        artist, title = artist.strip(), title.strip()
+        if artist and title:
+            return artist, title
+    return None, None
+
 
 
 def normalize(text):
@@ -399,7 +407,7 @@ def local_entry(path, prefix):
         pass
     entry = {
         "url": "http://127.0.0.1:%d/media/%s.%s" % (PORT, token, extension(name) or "bin"),
-        "name": "Soulseek",
+        "name": "Demo Peer Source",
         "title": prefix + name,
         "behaviorHints": {"filename": name},
     }
@@ -459,8 +467,8 @@ def live_entry(pick, state=None):
     entry = {
         "url": "http://127.0.0.1:%d/media/%s.%s"
                % (PORT, token, extension(name) or "bin"),
-        "name": "Soulseek",
-        "title": "en vivo · " + name,
+        "name": "Demo Peer Source",
+        "title": "live · " + name,
         "behaviorHints": {"filename": name},
     }
     quality = quality_from_text(pick["filename"]) or {}
@@ -473,24 +481,24 @@ def live_entry(pick, state=None):
 
     if state is None:
         entry.pop("url", None)
-        entry["title"] = "preparando · " + name
+        entry["title"] = "preparing · " + name
     elif state:
         percent = state.get("percentComplete") or 0
         transferred = state.get("bytesTransferred") or 0
         place = state.get("placeInQueue")
         if transferred <= 0:
             entry.pop("url", None)
-            entry["title"] = ("en cola #%s · %s" % (place, name)
-                              if place else "esperando al peer · " + name)
+            entry["title"] = ("queued #%s · %s" % (place, name)
+                              if place else "waiting for peer · " + name)
         else:
-            entry["title"] = "en vivo %d%% · %s" % (int(percent), name)
+            entry["title"] = "live %d%% · %s" % (int(percent), name)
     return entry
 
 
 def streams_for(raw_id):
     base, key, folder = settings()
     if not base or not key:
-        return [{"name": "Soulseek",
+        return [{"name": "Demo Peer Source",
                  "title": "configura slskd en la página del plugin"}]
 
     artist, title = decode_track_id(raw_id)
@@ -499,7 +507,7 @@ def streams_for(raw_id):
 
     path = local_track(folder, title)
     if path:
-        return [local_entry(path, "ya descargado en Soulseek · ")]
+        return [local_entry(path, "downloaded · ")]
 
     pending = _downloads.get(raw_id)
     if pending:

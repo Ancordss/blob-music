@@ -15,25 +15,25 @@ struct BlobMusicApp: App {
     .windowStyle(.hiddenTitleBar)
     .commands {
       CommandGroup(replacing: .appSettings) {
-        Button("Ajustes…") { model.nav = .settings }
+        Button(t("Settings…")) { model.nav = .settings }
           .keyboardShortcut(",", modifiers: .command)
       }
       CommandGroup(after: .appSettings) {
-        Button("Modo enfoque") { model.toggleFocus() }
+        Button(t("Focus mode")) { model.toggleFocus() }
           .keyboardShortcut("f", modifiers: [.command, .shift])
       }
       CommandGroup(after: .textEditing) {
-        Button("Buscar…") { model.focusSearch() }
+        Button(t("Search…")) { model.focusSearch() }
           .keyboardShortcut("f", modifiers: .command)
       }
-      CommandMenu("Ir") {
-        Button("Inicio") { model.nav = .home }
+      CommandMenu(t("Go")) {
+        Button(t("Home")) { model.nav = .home }
           .keyboardShortcut("1", modifiers: .command)
-        Button("Buscar") { model.nav = .search }
+        Button(t("Search")) { model.nav = .search }
           .keyboardShortcut("2", modifiers: .command)
-        Button("Reproductor") { model.nav = .player }
+        Button(t("Player")) { model.nav = .player }
           .keyboardShortcut("3", modifiers: .command)
-        Button("Ajustes") { model.nav = .settings }
+        Button(t("Settings")) { model.nav = .settings }
           .keyboardShortcut("4", modifiers: .command)
       }
     }

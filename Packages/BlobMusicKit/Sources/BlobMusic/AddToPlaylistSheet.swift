@@ -12,11 +12,11 @@ struct AddToPlaylistSheet: View {
         .onTapGesture { model.showAddToPlaylist = false }
 
       VStack(alignment: .leading, spacing: 10) {
-        Text("Añadir «\(model.selected?.name ?? "")» a…")
+        Text(L10n.f("Add “%@” to…", model.selected?.name ?? ""))
           .font(.system(size: 14, weight: .semibold))
 
         if model.playlists.isEmpty {
-          Text("No hay playlists todavía.")
+          Text(t("No playlists yet."))
             .font(.system(size: 12)).foregroundStyle(.secondary)
         } else {
           ForEach(model.playlists) { playlist in
@@ -40,10 +40,10 @@ struct AddToPlaylistSheet: View {
         }
 
         HStack(spacing: 8) {
-          TextField("Nueva playlist", text: $model.newPlaylistName)
+          TextField(t("New playlist"), text: $model.newPlaylistName)
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 12))
-          Button("Crear y añadir") {
+          Button(t("Create and add")) {
             guard let item = model.selected else { return }
             let plugin = model.sourceLabel.isEmpty
               ? (model.selectedPluginId ?? "") : model.sourceLabel
@@ -58,7 +58,7 @@ struct AddToPlaylistSheet: View {
         HStack(spacing: 14) {
           Spacer()
           Spacer()
-          Button("Cerrar") { model.showAddToPlaylist = false }
+          Button(t("Close")) { model.showAddToPlaylist = false }
             .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.secondary)
         }
         .padding(.top, 4)

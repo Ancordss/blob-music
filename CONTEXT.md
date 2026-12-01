@@ -1,90 +1,110 @@
 # blob-music
 
-Cliente de música tipo Stremio: agrega plugins que exponen catálogos y fuentes, y reproduce lo que el usuario elige a través de su cuenta debrid.
+A Stremio-like music client: it aggregates plugins that expose catalogs and
+sources, and plays whatever the user picks through their own debrid account.
 
 ## Language
 
 ### Plugins
 
 **Plugin**:
-Servidor HTTP que expone un manifiesto y, según lo declare, catálogos, metadatos y fuentes. Se instala pegando la URL de su manifiesto.
-_Avoid_: addon, extensión, módulo, proveedor
+An HTTP server that exposes a manifest and, depending on what it declares,
+catalogs, metadata and sources. Installed by pasting its manifest URL.
+_Avoid_: addon, extension, module, provider
 
 **Manifest**:
-El documento que declara la identidad de un Plugin, los recursos que sirve (`catalog`, `meta`, `stream`), los tipos que entiende y los prefijos de id que acepta.
+The document declaring a Plugin's identity, the resources it serves (`catalog`,
+`meta`, `stream`), the types it understands and the id prefixes it accepts.
 _Avoid_: config, descriptor
 
 **Resource**:
-Una de las capacidades de un Plugin: `catalog` (listas), `meta` (detalle) o `stream` (fuentes reproducibles). Un Plugin puede servir una, dos o las tres.
-_Avoid_: endpoint, ruta
+One of a Plugin's capabilities: `catalog` (lists), `meta` (detail) or `stream`
+(playable sources). A Plugin may serve one, two or all three.
+_Avoid_: endpoint, route
 
 **Catalog**:
-Una lista publicada por un Plugin — tendencias, nuevos lanzamientos, una etiqueta. Es la unidad que la pestaña Descubrir muestra como fila.
-_Avoid_: colección, feed, biblioteca
+A list published by a Plugin — charts, new releases, a tag. It is the unit the
+Discover tab renders as a row.
+_Avoid_: collection, feed, library
 
 **Stream**:
-Una forma concreta de obtener el audio de un item, tal como la publica un Plugin: una URL directa o un `infoHash` de torrent con su índice de archivo, más la calidad declarada.
-_Avoid_: link, mirror, fuente (reservado para lo que la app puede reproducir)
+One concrete way of getting the audio for an item, as published by a Plugin: a
+direct URL or a torrent `infoHash` with its file index, plus declared quality.
+_Avoid_: link, mirror, source (reserved for what the app can play)
 
 **StreamCandidate**:
-Un Stream ya deduplicado, clasificado y ordenado por la app. Es lo que la UI muestra al usuario para elegir.
-_Avoid_: resultado, opción
+A Stream already deduplicated, classified and ranked by the app. It is what the
+UI shows the user to choose from.
+_Avoid_: result, option
 
 ### Debrid
 
 **Provider**:
-Servicio debrid con el que el usuario tiene cuenta: Real-Debrid, AllDebrid, Premiumize, TorBox. Convierte lo que un Plugin publica en una URL HTTPS reproducible.
-_Avoid_: debrid, servicio, cuenta
+A debrid service the user has an account with: Real-Debrid, AllDebrid,
+Premiumize, TorBox. It turns what a Plugin publishes into a playable HTTPS URL.
+_Avoid_: debrid, service, account
 
 **Resolve**:
-Pedir al Provider la URL reproducible de un Stream. La URL es efímera: se resuelve en el momento de reproducir y nunca se guarda.
-_Avoid_: desbloquear, unrestrict (es el nombre de una llamada de Real-Debrid, no el concepto)
+Asking the Provider for a Stream's playable URL. The URL is ephemeral: resolved
+at play time and never stored.
+_Avoid_: unlock, unrestrict (that is the name of a Real-Debrid call, not the concept)
 
-### Calidad y resolución
+### Quality and resolution
 
 **Quality Tier**:
-El nivel de calidad declarado por un Stream en números comparables — codec, bit depth, sample rate, bitrate. No es marketing del Plugin.
-_Avoid_: calidad HD, hi-res, premium
+The quality level declared by a Stream in comparable numbers — codec, bit depth,
+sample rate, bitrate. It is not the Plugin's marketing.
+_Avoid_: HD quality, hi-res, premium
 
 **Quality Ladder**:
-El orden global de Quality Tiers que decide el ranking de StreamCandidates.
-_Avoid_: preferencia de calidad, setting
+The global order of Quality Tiers that decides StreamCandidate ranking.
+_Avoid_: quality preference, setting
 
 **Measured Tier**:
-El Quality Tier obtenido midiendo el archivo o la respuesta del servidor, cuando se puede. Tiene prioridad sobre el declarado.
-_Avoid_: calidad real
+The Quality Tier obtained by measuring the file or the server response, when
+possible. It takes priority over the declared one.
+_Avoid_: real quality
 
 **Unknown Quality**:
-Un Stream sin bloque `quality`. Nunca se etiqueta con un formato inventado: va al final del ranking y se muestra como "sin metadatos".
-_Avoid_: calidad desconocida, genérico
+A Stream without a `quality` block. It is never labelled with an invented format:
+it goes last in the ranking and is shown as "no metadata".
+_Avoid_: unknown quality, generic
 
-### Identidad
+### Identity
 
 **Track Identity**:
-La pista canónica, independiente de Plugin, que agrupa los Streams equivalentes. Necesaria para que la misma canción de tres plugins sea una sola fila.
-_Avoid_: canción, track
+The canonical track, independent of Plugin, that groups equivalent Streams. It is
+what makes the same song from three plugins a single row.
+_Avoid_: song, track
 
 **Edition**:
-La variante de una pista — `remastered-2011`, `live`, `alt-version`. Forma parte de la Track Identity.
-_Avoid_: versión, remaster
+A variant of a track — `remastered-2011`, `live`, `alt-version`. Part of the Track
+Identity.
+_Avoid_: version, remaster
 
 **Override**:
-Preferencia persistente del usuario sobre una Track Identity que fija el Provider o el Plugin preferido.
-_Avoid_: pin, favorito
+A persistent user preference over a Track Identity that pins the preferred
+Provider or Plugin.
+_Avoid_: pin, favourite
 
-## Ambigüedades resueltas
+## Resolved ambiguities
 
-- **"proveedor"** se usaba para servicios de música y para debrid. Resuelto: `Provider` es **solo** debrid; los servicios de música son `Plugins`.
-- **"fuente"** se usaba para el origen del audio y para el plugin que lo propone. Resuelto: `Stream` es lo que publica el plugin; `StreamCandidate` es lo que la app puede reproducir.
-- **"biblioteca"** era la colección propia del usuario en macOS. En iOS no hay escaneo: `Catalog` es lo que publica un plugin y `Biblioteca` es solo lo que el usuario guarda (favoritos, playlists locales).
+- **"provider"** used to mean both music services and debrid. Resolved:
+  `Provider` is **only** debrid; music services are `Plugins`.
+- **"source"** used to mean both the audio origin and the plugin proposing it.
+  Resolved: `Stream` is what the plugin publishes; `StreamCandidate` is what the
+  app can play.
+- **"library"** was the user's own collection on macOS. On iOS there is no scan:
+  `Catalog` is what a plugin publishes and `Library` is only what the user saves
+  (favourites, local playlists).
 
 ## Example dialogue
 
-> **Dev:** El usuario busca "Bohemian Rhapsody" y tres plugins devuelven nueve Streams. ¿Qué muestro?
-> **Experta:** Una sola fila por Track Identity. Al abrirla, los StreamCandidates ordenados por Quality Ladder: FLAC 24/96, luego ALAC, luego AAC. La fila dice de qué Plugin viene cada uno.
+> **Dev:** The user searches "Bohemian Rhapsody" and three plugins return nine Streams. What do I show?
+> **Expert:** One row per Track Identity. When opened, the StreamCandidates ordered by the Quality Ladder: FLAC 24/96, then ALAC, then AAC. The row says which Plugin each one comes from.
 >
-> **Dev:** ¿Y si el de FLAC es un `infoHash`?
-> **Experta:** Se resuelve con el Provider del usuario en el momento de darle play. Si no está cacheado, se dice y se ofrece el siguiente; no se descarga nada por detrás.
+> **Dev:** What if the FLAC one is an `infoHash`?
+> **Expert:** It is resolved with the user's Provider at play time. If it is not cached, say so and offer the next one; nothing is downloaded in the background.
 >
-> **Dev:** ¿Y si un plugin no declara `quality`?
-> **Experta:** Unknown Quality: al final, etiquetado "sin metadatos". Nunca inventamos un tier.
+> **Dev:** What if a plugin does not declare `quality`?
+> **Expert:** Unknown Quality: last, labelled "no metadata". We never invent a tier.

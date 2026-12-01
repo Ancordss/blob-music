@@ -1,15 +1,28 @@
-# Real-Debrid en vivo, con cache tee a disco
+# Live Real-Debrid with a disk cache tee
 
-## Contexto
+## Context
 
-Real-Debrid no tiene catálogo: recibe un magnet y devuelve una URL HTTPS temporal (horas) a un archivo, ya sea porque estaba cacheado o después de descargarlo. Se eligió reproducción en vivo por sobre descarga diferida, pero el stream tiene dos problemas: las URLs expiran y el iPhone no puede reproducir sin red.
+Real-Debrid has no catalog: it takes a magnet and returns a temporary HTTPS URL
+(hours) to a file, either because it was cached or after downloading it. Live
+playback was chosen over deferred downloads, but the stream has two problems: URLs
+expire, and the iPhone cannot play without a network.
 
-## Decisión
+## Decision
 
-La reproducción es live-first: el `CacheTeeServer` sirve rangos al decoder desde un servidor loopback y escribe el mismo flujo a disco. Las URLs nunca se persisten; se re-resuelven en cada `load`. Al completarse la descarga, el archivo entra al inbox local, se mide con `AudioFile` y pasa a ser una Source con tier medido.
+Playback is live-first: the `CacheTeeServer` serves ranges to the decoder from a
+loopback server and writes the same stream to disk. URLs are never persisted; they
+are re-resolved on every `load`. Once the download completes, the file enters the
+local inbox, is measured with `AudioFile`, and becomes a Source with a measured
+tier.
 
-## Consecuencias
+## Consequences
 
-- Si el torrent no está cacheado, RD tarda; la app no bloquea: baja un escalón de la ladder y avisa cuando esté listo.
-- El tee duplica tráfico de disco, aceptado a cambio de offline y de calidad medida.
-- Si el contenedor no lo soporta `AudioFileStream`, se espera la descarga completa antes de sonar; el inspector lo informa.
+- If the torrent is not cached, RD is slow; the app does not block: it steps down
+  the ladder and notifies when ready.
+- The tee doubles disk traffic, accepted in exchange for offline playback and
+  measured quality.
+- If the container is not supported by `AudioFileStream`, playback waits for the
+  full download; the inspector says so.
+
+**Status:** historical. V1 resolves debrid streams at play time and does not tee
+to disk.

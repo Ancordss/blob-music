@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build
+        run: swift build --package-path Packages/BlobMusicKit
+
+      - name: Test
+        run: swift test --package-path Packages/BlobMusicKit
+
+      - name: Bundle the app
+        run: make bundle

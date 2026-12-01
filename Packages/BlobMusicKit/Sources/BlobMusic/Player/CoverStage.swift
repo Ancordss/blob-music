@@ -101,7 +101,7 @@ struct CoverStage: View {
         .font(.system(size: 64, weight: .semibold))
         .foregroundStyle(.white.opacity(0.55))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-      Text("BLOB-MUSIC")
+      Text(t("BLOB-MUSIC"))
         .font(.system(size: 9)).tracking(2.2)
         .foregroundStyle(.white.opacity(0.55))
         .padding(16)

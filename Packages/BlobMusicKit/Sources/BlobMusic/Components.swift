@@ -103,7 +103,7 @@ struct GlobalSearchField: View {
     HStack(spacing: 10) {
       Image(systemName: "magnifyingglass")
         .font(.system(size: 15)).foregroundStyle(.secondary)
-      TextField("Busca una canción, un artista…", text: $model.query)
+      TextField(t("Search for a song, an artist…"), text: $model.query)
         .textFieldStyle(.plain)
         .font(.system(size: 15))
         .focused(focused)
@@ -208,21 +208,21 @@ struct ItemContextMenu: ViewModifier {
     content.contextMenu {
       switch item.type {
       case "album":
-        Button("Abrir álbum") { Task { await model.openAlbum(item, pluginId: pluginId) } }
+        Button(t("Open album")) { Task { await model.openAlbum(item, pluginId: pluginId) } }
       case "artist":
-        Button("Abrir artista") { Task { await model.openArtist(item, pluginId: pluginId) } }
+        Button(t("Open artist")) { Task { await model.openArtist(item, pluginId: pluginId) } }
       default:
-        Button("Reproducir ahora") { Task { await model.open(item, pluginId: pluginId) } }
-        Button("Añadir a la cola") { model.enqueue(item) }
+        Button(t("Play now")) { Task { await model.open(item, pluginId: pluginId) } }
+        Button(t("Add to queue")) { model.enqueue(item) }
         Divider()
-        Menu("Añadir a playlist") {
+        Menu(t("Add to playlist")) {
           ForEach(model.playlists) { playlist in
             Button(playlist.name) {
               model.addToPlaylist(playlist.id, item: item, pluginId: pluginId ?? "")
             }
           }
           if !model.playlists.isEmpty { Divider() }
-          Button("Nueva playlist…") {
+          Button(t("New playlist…")) {
             model.beginPlaylist(with: item, pluginId: pluginId)
           }
         }

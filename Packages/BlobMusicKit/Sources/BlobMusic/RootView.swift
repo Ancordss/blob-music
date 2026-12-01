@@ -66,7 +66,11 @@ struct RootView: View {
       if model.onboardingVisible {
         OnboardingView()
       }
+      if model.showLanguagePicker {
+        LanguagePickerView()
+      }
     }
+    .id(model.language)
     .animation(.easeInOut(duration: 0.22), value: model.nav)
     .animation(.easeOut(duration: 0.24), value: model.showStreams)
     .animation(.easeOut(duration: 0.24), value: model.playlistDetail)
@@ -74,12 +78,12 @@ struct RootView: View {
     .animation(.easeOut(duration: 0.24), value: model.albumDetail)
     .animation(.easeOut(duration: 0.24), value: model.artistDetail)
     .animation(.easeInOut(duration: 0.35), value: model.onboardingVisible)
-    .alert("Nueva playlist", isPresented: $model.showNewPlaylist) {
-      TextField("Nombre", text: $model.newPlaylistName)
-      Button("Crear") { model.createPlaylist() }
-      Button("Cancelar", role: .cancel) { model.newPlaylistName = "" }
+    .alert(t("New playlist"), isPresented: $model.showNewPlaylist) {
+      TextField(t("Name"), text: $model.newPlaylistName)
+      Button(t("Create")) { model.createPlaylist() }
+      Button(t("Cancel"), role: .cancel) { model.newPlaylistName = "" }
     } message: {
-      Text("Después añade pistas desde el menú contextual o con Añadir.")
+      Text(t("Then add tracks from the context menu or with Add."))
     }
   }
 }
@@ -121,7 +125,7 @@ private struct Rail: View {
       .buttonStyle(.plain)
       .focusEffectDisabled()
       .padding(.bottom, 14)
-      .help("Ajustes (⌘,)")
+      .help(t("Settings (⌘,)"))
     }
     .padding(.top, 34)
     .frame(width: Metrics.railWidth)

@@ -14,7 +14,7 @@ struct DashboardView: View {
   var body: some View {
     ScrollView {
       ContentColumn(spacing: 26) {
-        PageHeader(title: "Inicio") {
+        PageHeader(title: t("Home")) {
           if model.loadingPlugins {
             ProgressView().controlSize(.small)
           }
@@ -34,8 +34,8 @@ struct DashboardView: View {
 
         if model.rows.isEmpty && !model.loadingPlugins {
           Text(model.plugins.isEmpty
-            ? "Sin plugins. Instala uno en Ajustes → Plugins."
-            : "Ningún catálogo respondió. Si el plugin pide una clave, configúrala en Ajustes → Plugins.")
+            ? t("No plugins. Install one in Settings → Plugins.")
+            : t("No catalog answered. If the plugin needs a key, set it in Settings → Plugins."))
             .font(.system(size: 13)).foregroundStyle(.secondary)
         }
 
@@ -58,7 +58,7 @@ struct DashboardView: View {
         EmptyView()
       } else {
         VStack(alignment: .leading, spacing: 10) {
-          Text("Para ti")
+          Text(t("For you"))
             .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
@@ -96,10 +96,10 @@ struct DashboardView: View {
   private var playlistsSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
-        Text("Playlists")
+        Text(t("Playlists"))
           .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
         Spacer()
-        Button("Nueva") {
+        Button(t("New")) {
           model.newPlaylistName = ""
           model.showNewPlaylist = true
         }
@@ -109,7 +109,7 @@ struct DashboardView: View {
       }
 
       if model.playlists.isEmpty {
-        Text("Crea una y añade pistas con clic derecho → Añadir a playlist.")
+        Text(t("Create one and add tracks by right-clicking → Add to playlist."))
           .font(.system(size: 12)).foregroundStyle(.tertiary)
       } else {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -123,7 +123,7 @@ struct DashboardView: View {
                              seed: playlist.name)
                   Text(playlist.name)
                     .font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-                  Text("\(playlist.entries.count) pista\(playlist.entries.count == 1 ? "" : "s")")
+                  Text(trackCountText(playlist.entries.count))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 .frame(width: 96)
@@ -143,16 +143,16 @@ struct DashboardView: View {
   private var searchResults: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Text("Resultados")
+        Text(t("Results"))
           .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
         Spacer()
-        Button("Ver todo") { model.nav = .search }
+        Button(t("See all")) { model.nav = .search }
           .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
       }
       if model.searching && model.searchGroups.isEmpty {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
-          Text("consultando \(model.plugins.count) plugins…")
+          Text(L10n.f("querying %d plugins…", model.plugins.count))
             .font(.system(size: 12)).foregroundStyle(.secondary)
         }
       }
@@ -166,7 +166,7 @@ struct DashboardView: View {
         }
       }
       ForEach(model.searchFailures, id: \.self) { id in
-        Text("búsqueda falló en \(id)").font(.system(size: 11)).foregroundStyle(.orange)
+        Text(L10n.f("search failed in %@", id)).font(.system(size: 11)).foregroundStyle(.orange)
       }
     }
     .card()
@@ -189,10 +189,10 @@ struct DashboardView: View {
 
   private var continueListening: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text("Continuar escuchando")
+      Text(t("Continue listening"))
         .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
       if model.recentlyPlayed.isEmpty {
-        Text("Lo que reproduzcas aparecerá aquí.")
+        Text(t("What you play shows up here."))
           .font(.system(size: 12)).foregroundStyle(.tertiary)
       } else {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -310,7 +310,7 @@ struct MediaRow: View {
   private var subtitle: String {
     let parts = [item.artist, item.album].compactMap { $0 }
     if !parts.isEmpty { return parts.joined(separator: " · ") }
-    return item.type == "artist" ? "Artista" : item.type
+    return item.type == "artist" ? t("Artist") : item.type
   }
 }
 

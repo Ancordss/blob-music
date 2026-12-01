@@ -12,3 +12,15 @@ tools/*/config.json
 # Caché de portadas del plugin
 # (los datos, no credenciales)
 tools/lastfm-plugin/art-cache.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Build artifacts
+.build/
+
+# Plugin runtime state (credentials, caches)
+tools/*/config.json
+tools/*/art-cache.json
+tools/*/*.cache.json

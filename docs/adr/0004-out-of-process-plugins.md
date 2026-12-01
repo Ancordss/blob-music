@@ -1,15 +1,31 @@
-# Plugins out-of-process con permisos explícitos
+# Out-of-process plugins with explicit grants
 
-## Contexto
+## Context
 
-El usuario quiere poder agregar providers y modificar la app. Cargar código de terceros in-process (dylibs o JavaScriptCore) obliga a debilitar el hardened runtime, permite que un plugin tumbe o espíe la app, y ata la ABI al layout de memoria de Swift. A la vez, la mayoría de providers nuevos son solo "un endpoint HTTP con un mapeo", que no necesita código.
+The user wants to add providers and modify the app. Loading third-party code
+in-process (dylibs or JavaScriptCore) weakens the hardened runtime, lets a plugin
+crash or spy on the app, and ties the ABI to Swift's memory layout. At the same
+time, most new providers are just "an HTTP endpoint with a mapping", which needs
+no code at all.
 
-## Decisión
+## Decision
 
-Dos niveles. Manifiestos declarativos (JSON con URL, query y JSONPath) para providers con API. Scripts out-of-process (JSON-RPC por stdio, JS o cualquier lenguaje) para lógica real. Los plugins **no tienen red propia**: toda petición pasa por el host vía `net.get`, que aplica una allowlist de hosts; las credenciales las entrega el host solo con un grant previo, y el acceso a disco queda en `plugins/<id>`.
+Two levels. Declarative manifests (JSON with URL, query and JSONPath) for
+providers with an API. Out-of-process scripts (JSON-RPC over stdio, JS or any
+language) for real logic. Plugins **do not have their own network**: every
+request goes through the host via `net.get`, which applies a host allowlist;
+credentials are handed to the plugin only with a prior grant, and disk access
+stays inside `plugins/<id>`.
 
-## Consecuencias
+## Consequences
 
-- Un plugin roto no tumba la app: crash o timeout → `SIGKILL`, provider a `degraded` por la sesión.
-- Se paga el costo de un protocolo versionado para siempre; la ABI se documenta cuando estabilice, no antes.
-- Un plugin con grant de credenciales es tan peligroso como el usuario permita: el grant es explícito, revocable y visible en la UI.
+- A broken plugin cannot take the app down: crash or timeout → `SIGKILL`,
+  provider degraded for the session.
+- The cost of a versioned protocol is paid forever; the ABI is documented when it
+  stabilizes, not before.
+- A plugin with a credential grant is as dangerous as the user allows: the grant
+  is explicit, revocable and visible in the UI.
+
+**Status:** superseded. V1 plugins are plain HTTP servers installed by manifest
+URL (see docs/plugins.md); the app runs no third-party code and stores no
+credentials.

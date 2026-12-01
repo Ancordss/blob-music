@@ -22,11 +22,11 @@ struct AlbumSheet: View {
             VStack(alignment: .leading, spacing: 3) {
               Text(album.name).font(.system(size: 16, weight: .semibold)).lineLimit(2)
               Text(album.artist ?? "").font(.system(size: 11.5)).foregroundStyle(.secondary)
-              Text("\(model.albumTracks.count) pista\(model.albumTracks.count == 1 ? "" : "s")")
+              Text(trackCountText(model.albumTracks.count))
                 .font(.system(size: 10)).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
-            Button("Reproducir") { Task { await model.playAlbum() } }
+            Button(t("Play")) { Task { await model.playAlbum() } }
               .buttonStyle(.plain)
               .font(.system(size: 11.5))
               .disabled(model.albumTracks.isEmpty)
@@ -37,10 +37,10 @@ struct AlbumSheet: View {
           if model.albumLoading {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text("cargando pistas…").font(.system(size: 11)).foregroundStyle(.secondary)
+              Text(t("loading tracks…")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
           } else if model.albumTracks.isEmpty {
-            Text("El plugin no devolvió pistas para este álbum.")
+            Text(t("The plugin returned no tracks for this album."))
               .font(.system(size: 12)).foregroundStyle(.tertiary)
           } else {
             ScrollView {

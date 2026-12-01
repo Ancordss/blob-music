@@ -22,10 +22,10 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8793
 UA = {"User-Agent": "blobmusic/0.1 (https://github.com/slskd)"}
 
 MANIFEST = {
-    "id": "org.blobmusic.lyrics",
+    "id": "org.blobmusic.demo.lyrics",
     "version": "1.0.0",
-    "name": "Letras",
-    "description": "Letra y letra sincronizada desde lrclib.net",
+    "name": "Demo Lyrics",
+    "description": "Plain and synced lyrics from lrclib.net.",
     "resources": ["lyrics"],
     "types": ["track"],
     "idPrefixes": ["lastfm:"],

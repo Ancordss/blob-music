@@ -1,17 +1,30 @@
-# El audio nunca cruza IPC; los transports declaran capacidades
+# Audio never crosses IPC; transports declare capabilities
 
-## Contexto
+## Context
 
-Hay cuatro formas de obtener audio (archivo local, URL directa, stream extraído, SDK con DRM) con garantías incompatibles. Dos ideas tentadoras se descartaron: mover los transports a procesos plugins (libertad total, pero samples por pipe = latencia, sin hog mode, sin bit-perfect) y esconder las diferencias detrás de una interfaz "uniforme" (la UI miente: promete EQ donde no lo hay).
+There are four ways to get audio (local file, direct URL, extracted stream, DRM
+SDK) with incompatible guarantees. Two tempting ideas were rejected: moving
+transports into plugin processes (total freedom, but samples over a pipe = latency,
+no hog mode, no bit-perfect) and hiding differences behind a "uniform" interface
+(the UI would lie: promising EQ where there is none).
 
-## Decisión
+## Decision
 
-Todo `Transport` produce audio en proceso y declara un `TransportCapabilities`. Cualquier operación no declarada **lanza** `TransportError.unsupported`; nunca es un no-op silencioso. La UI construye controles y el panel de fuentes a partir de esas capacidades, no de una tabla por provider.
+Every `Transport` produces audio in-process and declares `TransportCapabilities`.
+Any undeclared operation **throws** `TransportError.unsupported`; it is never a
+silent no-op. The UI builds controls and the sources panel from those
+capabilities, not from a per-provider table.
 
-Los transports no son extensibles por plugins en V1: quedan first-party detrás de un protocolo.
+Transports are not plugin-extensible in V1: they stay first-party behind a
+protocol.
 
-## Consecuencias
+## Consequences
 
-- Un plugin no puede aportar reproducción; sí puede aportar fuentes.
-- La suite de conformidad es obligatoria: es la única forma de que el panel de capacidades diga la verdad.
-- `isBitPerfect` se reporta por sesión, según lo que el dispositivo realmente aceptó.
+- A plugin cannot provide playback; it can provide sources.
+- The conformance suite is mandatory: it is the only way the capabilities panel
+  tells the truth.
+- `isBitPerfect` is reported per session, based on what the device actually
+  accepted.
+
+**Status:** the playback engine in V1 is AVPlayer over HTTP; the capability
+model survives, the bit-perfect claims do not.

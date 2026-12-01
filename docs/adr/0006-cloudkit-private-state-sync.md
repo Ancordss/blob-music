@@ -1,15 +1,28 @@
-# CloudKit privado para State Sync
+# Private CloudKit for state sync
 
-## Contexto
+## Context
 
-El estado que debe viajar entre dispositivos es pequeño y personal: cola, historial, playlists locales, Quality Ladder, Overrides y grants de plugins. Un backend propio (Supabase/Firebase) daría portabilidad a Windows/Android, pero añade auth, hosting y un servicio que mantener para un solo usuario.
+The state that must travel between devices is small and personal: queue, history,
+local playlists, Quality Ladder, overrides and plugin grants. A custom backend
+(Supabase/Firebase) would offer portability to Windows/Android, but adds auth,
+hosting and a service to maintain for a single user.
 
-## Decisión
+## Decision
 
-Se sincroniza con la base privada de CloudKit, detrás de un protocolo `StateStore` para poder cambiarlo sin tocar el dominio. Conflictos: last-writer-wins por registro usando `modifiedAt`; colecciones son aditivas y los borrados usan tombstone. `QueueEntry.orderKey` es un fractional index, así reordenar no reescribe la lista. `SourceRecord`, `TorrentJob` y `Download` no se sincronizan: describen el disco de una máquina.
+Sync with CloudKit's private database behind a `StateStore` protocol so it can be
+replaced without touching the domain. Conflicts: last-writer-wins per record using
+`modifiedAt`; collections are additive and deletions use tombstones.
+`QueueEntry.orderKey` is a fractional index, so reordering does not rewrite the
+list. `SourceRecord`, `TorrentJob` and `Download` do not sync: they describe one
+machine's disk.
 
-## Consecuencias
+## Consequences
 
-- Sin backend ni auth propios; se hereda el límite de CloudKit y la dependencia de iCloud.
-- Los archivos de audio no viajan: el iPhone no tendrá el FLAC hasta que se descargue localmente.
-- Migrar a otro backend exige reimplementar `StateStore` y exportar tombstones.
+- No backend and no own auth; CloudKit's limits and the iCloud dependency are
+  inherited.
+- Audio files do not travel: the iPhone will not have the FLAC until it is
+  downloaded locally.
+- Migrating to another backend requires reimplementing `StateStore` and exporting
+  tombstones.
+
+**Status:** not implemented in V1 (single-machine app).

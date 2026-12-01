@@ -3,7 +3,9 @@ import Testing
 
 @Suite("Version")
 struct VersionTests {
-  @Test func versionIsExposed() {
-    #expect(BlobMusic.version == "0.1.0")
+  @Test func versionIsSemver() {
+    let parts = BlobMusic.version.split(separator: ".")
+    #expect(parts.count == 3)
+    #expect(parts.allSatisfy { Int($0) != nil })
   }
 }

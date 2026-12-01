@@ -10,8 +10,8 @@ struct SettingsView: View {
   var body: some View {
     ScrollView {
       ContentColumn(spacing: 22) {
-        PageHeader(title: "Ajustes", subtitle: "Preferencias, plugins y debrid de cada plugin") {
-          Picker("Sección", selection: $model.settingsSection) {
+        PageHeader(title: t("Settings"), subtitle: t("Preferences, plugins and each plugin’s debrid")) {
+          Picker(t("Section"), selection: $model.settingsSection) {
             ForEach(SettingsSection.allCases) { section in
               Text(section.title).tag(section)
             }
@@ -39,8 +39,21 @@ private struct GeneralSettings: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
-      SettingsSectionCard(title: "Apariencia") {
-        Picker("Tema", selection: $model.theme) {
+      SettingsSectionCard(title: t("Language")) {
+        Picker(t("Language"), selection: $model.language) {
+          ForEach(AppLanguage.allCases) { language in
+            Text(language.label).tag(language)
+          }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 280)
+        Text(t("English is the default; the app switches as soon as you pick."))
+          .font(.system(size: 11)).foregroundStyle(.tertiary)
+      }
+
+      SettingsSectionCard(title: t("Appearance")) {
+        Picker(t("Theme"), selection: $model.theme) {
           ForEach(Theme.allCases) { theme in
             Text(theme.title).tag(theme)
           }
@@ -48,14 +61,14 @@ private struct GeneralSettings: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .frame(width: 280)
-        Text("El reproductor usa siempre su propio fondo; el tema afecta a las pantallas de lista y a los ajustes.")
+        Text(t("The player always uses its own backdrop; the theme applies to list screens and settings."))
           .font(.system(size: 11)).foregroundStyle(.tertiary)
       }
 
       SettingsSectionCard(title: "Audio (DSP)") {
-        info("Motor de reproducción", "AVPlayer · streaming HTTP")
-        info("Salida del sistema", model.audioOutputDescription)
-        Text("La app reproduce la URL que entrega el plugin. El debrid y el resampling viven fuera de la app: el plugin decide la fuente y el sistema elige la salida.")
+        info(t("Playback engine"), "AVPlayer · streaming HTTP")
+        info(t("System output"), model.audioOutputDescription)
+        Text(t("The app plays the URL the plugin returns. Debrid and resampling live outside the app: the plugin picks the source and the system picks the output."))
           .font(.system(size: 11)).foregroundStyle(.tertiary)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -80,18 +93,18 @@ private struct PluginsSettings: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .firstTextBaseline) {
-        Text("Plugins instalados")
+        Text(t("Installed plugins"))
           .font(.system(size: 13, weight: .semibold))
-        Text("\(model.enabledPluginCount) de \(model.plugins.count) activos")
+        Text(L10n.f("%d of %d enabled", model.enabledPluginCount, model.plugins.count))
           .font(.system(size: 10)).foregroundStyle(.tertiary)
         Spacer()
         if model.loadingPlugins { ProgressView().controlSize(.small) }
-        Button("Recargar") { Task { await model.reloadPlugins() } }
+        Button(t("Reload")) { Task { await model.reloadPlugins() } }
           .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
       }
 
       if model.plugins.isEmpty && !model.loadingPlugins {
-        Text("Ningún plugin instalado. Pega la URL de un manifiesto abajo.")
+        Text(t("No plugins installed. Paste a manifest URL below."))
           .font(.system(size: 12)).foregroundStyle(.secondary)
       }
 
@@ -103,7 +116,7 @@ private struct PluginsSettings: View {
         TextField("https://plugin.example/manifest.json", text: $model.newPluginURL)
           .textFieldStyle(.roundedBorder)
           .onSubmit { install() }
-        Button("Instalar") { install() }
+        Button(t("Install")) { install() }
           .disabled(model.newPluginURL.trimmingCharacters(in: .whitespaces).isEmpty)
       }
       .frame(maxWidth: 560)
@@ -148,13 +161,13 @@ private struct PluginSettingsCard: View {
           }
         }
         Spacer(minLength: 0)
-        Toggle("Habilitado", isOn: Binding(
+        Toggle(t("Enabled"), isOn: Binding(
           get: { plugin.enabled },
           set: { enabled in Task { await model.setPluginEnabled(enabled, for: plugin.id) } }))
           .toggleStyle(.switch)
           .controlSize(.mini)
           .tint(.green)
-        Button("Quitar") { Task { await model.removePlugin(plugin.id) } }
+        Button(t("Remove")) { Task { await model.removePlugin(plugin.id) } }
           .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.orange)
       }
 
@@ -164,7 +177,7 @@ private struct PluginSettingsCard: View {
         Button {
           model.openConfig(for: plugin)
         } label: {
-          Label("Configurar en el plugin", systemImage: "gearshape")
+          Label(t("Configure in plugin"), systemImage: "gearshape")
             .font(.system(size: 11.5))
         }
         Text(plugin.manifest.configUrl ?? "/")
@@ -186,23 +199,23 @@ private struct AboutSettings: View {
     VStack(alignment: .leading, spacing: 20) {
       SettingsSectionCard(title: "BlobMusic") {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text("Versión \(Core.BlobMusic.version)")
+          Text(L10n.f("Version %@", Core.BlobMusic.version))
             .font(.system(size: 13, weight: .medium))
           Spacer()
         }
-        Text("Cliente de música por plugins: cada plugin publica catálogos y fuentes, y la app reproduce lo que el plugin entrega como URL directa.")
+        Text(t("Plugin-based music client: each plugin publishes catalogs and sources, and the app plays whatever the plugin returns as a direct URL."))
           .font(.system(size: 11.5)).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
         Divider().opacity(0.5)
         HStack(spacing: 24) {
           stat("\(model.plugins.count)", "plugins")
-          stat("\(model.enabledPluginCount)", "activos")
-          stat("\(model.rows.count)", "catálogos")
+          stat("\(model.enabledPluginCount)", t("active"))
+          stat("\(model.rows.count)", t("catalogs"))
         }
       }
 
-      SettingsSectionCard(title: "Configuración") {
-        Text("Cada plugin tiene su propia página de configuración y guarda sus credenciales. La app solo importa y borra plugins: no guarda claves ni ajustes de ninguno.")
+      SettingsSectionCard(title: t("Configuration")) {
+        Text(t("Each plugin has its own configuration page and stores its credentials. The app only installs and removes plugins: it never stores their keys or settings."))
           .font(.system(size: 11.5)).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }

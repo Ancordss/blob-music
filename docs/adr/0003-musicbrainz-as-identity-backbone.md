@@ -1,15 +1,30 @@
-# MusicBrainz como eje de identidad
+# MusicBrainz as the identity backbone
 
-## Contexto
+## Context
 
-Para ofrecer "la misma canción desde cuatro fuentes" hay que decidir cuándo dos resultados son la misma pista. El identificador natural es ISRC, pero no está disponible de forma consistente: Apple Music lo expone, la Web API de Spotify no lo devuelve, y YouTube Music no tiene identificador estable. Sin un puente externo, el matching entre Spotify y Apple degenera en fuzzy sobre título y duración.
+To offer "the same song from four sources" the app must decide when two results
+are the same track. The natural identifier is ISRC, but it is not consistently
+available: Apple Music exposes it, Spotify's Web API does not return it, and
+YouTube Music has no stable id. Without an external bridge, matching between
+Spotify and Apple degenerates into fuzzy matching on title and duration.
 
-## Decisión
+## Decision
 
-MusicBrainz es la columna vertebral: cada `TrackIdentity` obtiene un `mbid` de recording cuando se puede resolver por ISRC o por `(artista, título base, duración)`. Las claves débiles (fuzzy, score < 0.6) nunca fusionan identidades: crean una nueva y una propuesta de mapeo que el usuario confirma. Las ediciones (`remaster`, `live`, `acoustic`, `deluxe`) se parsean y producen identidades distintas; un remaster no es "la misma pista" a efectos de calidad.
+MusicBrainz is the backbone: every `TrackIdentity` gets a recording `mbid` when
+it can be resolved by ISRC or by `(artist, base title, duration)`. Weak keys
+(fuzzy, score < 0.6) never merge identities: they create a new one and a mapping
+proposal the user confirms. Editions (`remaster`, `live`, `acoustic`, `deluxe`)
+are parsed and produce distinct identities; a remaster is not "the same track"
+for quality purposes.
 
-## Consecuencias
+## Consequences
 
-- Se asume una dependencia externa con rate limit (1 req/s) y cache local de 30 días.
-- Hay lanzamientos recientes que MusicBrainz todavía no tiene: quedan como identidad local sin `mbid` hasta que aparezcan.
-- Un `IdentityLink` confirmado por el usuario es el único mecanismo que une dos identidades; es reversible y se sincroniza.
+- An external dependency with a rate limit (1 req/s) and a 30-day local cache is
+  accepted.
+- Recent releases MusicBrainz does not have yet stay as local identities without
+  an `mbid` until they appear.
+- A user-confirmed `IdentityLink` is the only mechanism that joins two
+  identities; it is reversible and syncs.
+
+**Status:** historical; V1 groups by plugin-provided ids and does not call
+MusicBrainz.

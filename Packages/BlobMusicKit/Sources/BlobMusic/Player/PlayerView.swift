@@ -55,7 +55,7 @@ struct PlayerView: View {
         .buttonStyle(.plain)
         .padding(.top, 16)
         .padding(.trailing, 6)
-        .help("Salir del modo enfoque (Esc)")
+        .help(t("Exit focus mode (Esc)"))
       }
     }
     .onExitCommand { model.focusMode = false }
@@ -66,7 +66,7 @@ struct PlayerView: View {
 
   private var topBar: some View {
     HStack(alignment: .firstTextBaseline) {
-      Text("Reproductor")
+      Text(t("Player"))
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.secondary)
       Text(model.sourceLabel)
@@ -82,8 +82,8 @@ struct PlayerView: View {
           .background(Color.primary.opacity(0.07), in: Circle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("Modo enfoque")
-      .help("Modo enfoque: solo la música (⇧⌘F)")
+      .accessibilityLabel(t("Focus mode"))
+      .help(t("Focus mode: just the music (⇧⌘F)"))
     }
     .padding(.top, 18)
   }
@@ -93,7 +93,7 @@ struct PlayerView: View {
       Spacer()
       HStack(spacing: 2) {
         ForEach(AppModel.PlayerMode.allCases, id: \.self) { mode in
-          Button(mode.rawValue) { model.mode = mode }
+          Button(mode.title) { model.mode = mode }
             .buttonStyle(.plain)
             .font(.system(size: 11))
             .padding(.horizontal, 14).padding(.vertical, 5)
@@ -111,7 +111,7 @@ struct PlayerView: View {
   @ViewBuilder
   private var infoShelves: some View {
     if !model.trackAlbum.isEmpty {
-      infoShelf("Del álbum", model.trackAlbum)
+      infoShelf(t("From album"), model.trackAlbum)
     }
     if !model.trackSimilar.isEmpty {
       infoShelf("Recomendado", model.trackSimilar)
@@ -154,10 +154,10 @@ struct PlayerView: View {
     ScrollView(.vertical, showsIndicators: false) {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text("Cola").font(.system(size: 22, weight: .semibold))
+          Text(t("Queue")).font(.system(size: 22, weight: .semibold))
           Spacer()
           if !model.queue.isEmpty {
-            Button("Vaciar") { model.clearQueue() }
+            Button(t("Clear")) { model.clearQueue() }
               .buttonStyle(.plain)
               .font(.system(size: 11.5))
               .foregroundStyle(.secondary)
@@ -165,7 +165,7 @@ struct PlayerView: View {
         }
 
         if model.queue.isEmpty {
-          Text("La cola está vacía. Añade pistas con clic derecho → Añadir a la cola.")
+          Text(t("The queue is empty. Add tracks by right-clicking → Add to queue."))
             .font(.system(size: 13)).foregroundStyle(.secondary)
         } else {
           ForEach(Array(model.queue.enumerated()), id: \.element.id) { index, item in
@@ -197,14 +197,14 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-              Button("Reproducir") { Task { await model.playQueueItem(at: index) } }
+              Button(t("Play")) { Task { await model.playQueueItem(at: index) } }
               Divider()
-              Button("Mover arriba") { model.moveQueueItem(from: index, to: index - 1) }
+              Button(t("Move up")) { model.moveQueueItem(from: index, to: index - 1) }
                 .disabled(index == 0)
-              Button("Mover abajo") { model.moveQueueItem(from: index, to: index + 1) }
+              Button(t("Move down")) { model.moveQueueItem(from: index, to: index + 1) }
                 .disabled(index >= model.queue.count - 1)
               Divider()
-              Button("Quitar de la cola") { model.removeQueueItem(at: index) }
+              Button(t("Remove from queue")) { model.removeQueueItem(at: index) }
             }
           }
         }

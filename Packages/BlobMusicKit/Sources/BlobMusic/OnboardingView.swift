@@ -5,12 +5,14 @@ import Core
 struct OnboardingView: View {
   @EnvironmentObject private var model: AppModel
 
-  private let genres: [(key: String, label: String)] = [
-    ("rock", "Rock"), ("pop", "Pop"), ("hip-hop", "Hip-hop"),
-    ("electronic", "Electrónica"), ("jazz", "Jazz"), ("r&b", "R&B"),
-    ("metal", "Metal"), ("indie", "Indie"), ("reggaeton", "Reggaetón"),
-    ("classical", "Clásica")
-  ]
+  private var genres: [(key: String, label: String)] {
+    [
+      ("rock", "Rock"), ("pop", "Pop"), ("hip-hop", "Hip-hop"),
+      ("electronic", t("Electronic")), ("jazz", "Jazz"), ("r&b", "R&B"),
+      ("metal", "Metal"), ("indie", "Indie"), ("reggaeton", t("Reggaeton")),
+      ("classical", t("Classical"))
+    ]
+  }
 
   var body: some View {
     ZStack {
@@ -24,15 +26,15 @@ struct OnboardingView: View {
       ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: 30) {
           VStack(alignment: .leading, spacing: 8) {
-            Text("Bienvenido")
+            Text(t("Welcome"))
               .font(.system(size: 38, weight: .semibold))
-            Text("Elige algunos géneros y artistas. Con eso ordenamos tus recomendaciones y la búsqueda.")
+            Text(t("Pick a few genres and artists. They shape your recommendations and search."))
               .font(.system(size: 13)).foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
 
           VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Géneros")
+            sectionTitle(t("Genres"))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
               ForEach(genres, id: \.key) { genre in
                 let on = model.onboardingGenres.contains(genre.key)
@@ -58,11 +60,11 @@ struct OnboardingView: View {
           }
 
           VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Artistas")
+            sectionTitle(t("Artists"))
             if model.suggestedArtists.isEmpty {
               HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("cargando artistas…").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(t("loading artists…")).font(.system(size: 11)).foregroundStyle(.secondary)
               }
             } else {
               LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 14)], spacing: 16) {
@@ -74,13 +76,13 @@ struct OnboardingView: View {
           }
 
           HStack(alignment: .center, spacing: 18) {
-            Text("\(model.onboardingGenres.count) géneros · \(model.onboardingArtists.count) artistas")
+            Text(L10n.f("%d genres · %d artists", model.onboardingGenres.count, model.onboardingArtists.count))
               .font(.system(size: 11.5)).foregroundStyle(.secondary)
             Spacer()
             Button {
               Task { await model.finishOnboarding() }
             } label: {
-              Text("Empezar")
+              Text(t("Start"))
                 .font(.system(size: 14, weight: .semibold))
                 .padding(.horizontal, 34).frame(height: 44)
                 .background(model.currentTint, in: Capsule())

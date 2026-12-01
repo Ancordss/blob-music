@@ -22,13 +22,13 @@ AUDIO = os.path.join(HERE, "demo.wav")
 MANIFEST = {
     "id": "org.blobmusic.demo",
     "version": "1.0.0",
-    "name": "Demo local",
-    "description": "Plugin de prueba con audio real servido en localhost",
+    "name": "Demo Signals",
+    "description": "Test plugin with real synthesized audio served from localhost.",
     "resources": ["catalog", "meta", "stream"],
     "types": ["track", "album"],
     "catalogs": [
-        {"type": "track", "id": "top", "name": "Tendencias"},
-        {"type": "track", "id": "lossless", "name": "Solo lossless"},
+        {"type": "track", "id": "top", "name": "Trending"},
+        {"type": "track", "id": "lossless", "name": "Lossless only"},
     ],
     "idPrefixes": ["demo:"],
 }

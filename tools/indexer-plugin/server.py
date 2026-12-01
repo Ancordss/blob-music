@@ -69,13 +69,13 @@ FIELDS = [
 ]
 
 MANIFEST = {
-    "id": "org.blobmusic.indexer",
+    "id": "org.blobmusic.demo.indexer",
     "version": "2.2.0",
-    "name": "Indexer de audio",
-    "description": "Busca la pista en torrents y la entrega resuelta con tu debrid",
+    "name": "Demo Indexer",
+    "description": "Searches torrents and returns the file resolved with your TorBox account.",
     "resources": ["stream"],
     "types": ["track"],
-    "idPrefixes": ["lastfm:"],
+    "idPrefixes": ["lastfm:", "deezer:"],
     "configUrl": "/",
 }
 
@@ -155,16 +155,23 @@ def config_page():
 # ---------- ids ----------
 
 def decode_track_id(raw):
-    """`lastfm:<b64url(artista|título)>` → (artista, título)."""
-    token = raw.split(":", 1)[1] if raw.startswith("lastfm:") else ""
-    if not token:
-        return None, None
-    try:
-        decoded = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+    """Any id with a base64url `artist|title` segment -> (artist, title).
+
+    Supports `lastfm:<b64>` and `deezer:track:<i>:<i>:<i>:<b64>`.
+    """
+    for token in raw.split(":")[1:]:
+        try:
+            decoded = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+        except Exception:
+            continue
+        if "|" not in decoded:
+            continue
         artist, title = decoded.split("|", 1)
-        return artist.strip(), title.strip()
-    except Exception:
-        return None, None
+        artist, title = artist.strip(), title.strip()
+        if artist and title:
+            return artist, title
+    return None, None
+
 
 
 def normalize(text):
@@ -377,8 +384,8 @@ def library_streams(key, artist, title, deadline):
             entry = {
                 "url": "http://127.0.0.1:%d/media/%s.%s"
                        % (PORT, token, extension(name) or "bin"),
-                "name": "Tu biblioteca",
-                "title": "ya descargado en TorBox · " + name[:80],
+                "name": "TorBox library",
+                "title": "cached · " + name[:80],
                 "behaviorHints": {"filename": name},
             }
             if quality:
@@ -436,7 +443,7 @@ def resolve_torrent(key, torrent, artist, title, deadline):
             return [{
                 "infoHash": torrent["infoHash"],
                 "name": "TorBox",
-                "title": "preparando en TorBox · " + torrent["name"][:80],
+                "title": "preparing in TorBox · " + torrent["name"][:80],
                 "behaviorHints": {"filename": torrent["name"]},
             }]
         return []

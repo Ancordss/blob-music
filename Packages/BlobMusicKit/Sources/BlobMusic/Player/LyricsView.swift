@@ -25,9 +25,9 @@ struct LyricsView: View {
         content(lyrics)
       } else {
         VStack(spacing: 6) {
-          Text("Sin letra para esta pista")
+          Text(t("No lyrics for this track"))
             .font(.system(size: 14, weight: .medium))
-          Text("El plugin de letras no encontró coincidencia.")
+          Text(t("The lyrics plugin found no match."))
             .font(.system(size: 11)).foregroundStyle(.secondary)
         }
       }

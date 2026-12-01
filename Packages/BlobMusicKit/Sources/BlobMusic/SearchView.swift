@@ -10,7 +10,7 @@ struct SearchView: View {
 
   private var genreRecommendations: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Recomendaciones por género")
+      Text(t("Recommendations by genre"))
         .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
 
       ScrollView(.horizontal, showsIndicators: false) {
@@ -34,7 +34,7 @@ struct SearchView: View {
       if model.genreLoading {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
-          Text("buscando en \(model.activeGenre)…")
+          Text(L10n.f("searching %@…", model.activeGenre))
             .font(.system(size: 11)).foregroundStyle(.secondary)
         }
       } else {
@@ -52,16 +52,16 @@ struct SearchView: View {
 
   private static func title(for type: String) -> String {
     switch type {
-    case "album": return "ÁLBUMES"
-    case "artist": return "ARTISTAS"
-    default: return "CANCIONES"
+    case "album": return t("ALBUMS")
+    case "artist": return t("ARTISTS")
+    default: return t("SONGS")
     }
   }
 
   var body: some View {
     ScrollView {
       ContentColumn(spacing: 22) {
-        PageHeader(title: "Buscar", subtitle: subtitle)
+        PageHeader(title: t("Search"), subtitle: subtitle)
 
         GlobalSearchField(focused: $searchFocused)
 
@@ -70,11 +70,11 @@ struct SearchView: View {
         } else if model.searching && model.searchGroups.isEmpty {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("consultando \(model.enabledPluginCount) plugins…")
+            Text(L10n.f("querying %d plugins…", model.enabledPluginCount))
               .font(.system(size: 12)).foregroundStyle(.secondary)
           }
         } else if model.searchGroups.isEmpty {
-          Text("Sin resultados en \(model.enabledPluginCount) plugins activos.")
+          Text(L10n.f("No results in %d active plugins.", model.enabledPluginCount))
             .font(.system(size: 12)).foregroundStyle(.secondary)
         }
 
@@ -83,7 +83,7 @@ struct SearchView: View {
             HStack(alignment: .firstTextBaseline) {
               Text(group.pluginName)
                 .font(.system(size: 13, weight: .semibold))
-              Text("\(group.items.count) resultados")
+              Text(L10n.f("%d results", group.items.count))
                 .font(.system(size: 10)).foregroundStyle(.tertiary)
               Spacer()
             }
@@ -110,7 +110,7 @@ struct SearchView: View {
         }
 
         ForEach(model.searchFailures, id: \.self) { id in
-          Text("búsqueda falló en \(id)").font(.system(size: 11)).foregroundStyle(.orange)
+          Text(L10n.f("search failed in %@", id)).font(.system(size: 11)).foregroundStyle(.orange)
         }
       }
     }
@@ -124,9 +124,9 @@ struct SearchView: View {
 
   private var subtitle: String {
     guard !model.searchGroups.isEmpty else {
-      return "\(model.enabledPluginCount) plugins activos"
+      return L10n.f("%d active plugins", model.enabledPluginCount)
     }
     let total = model.searchGroups.reduce(0) { $0 + $1.items.count }
-    return "\(total) resultados en \(model.searchGroups.count) plugins"
+    return L10n.f("%d results in %d plugins", total, model.searchGroups.count)
   }
 }

@@ -1,22 +1,41 @@
-# Adopción de iOS con plugins estilo Stremio y debrid como única fuente
+# iOS pivot: Stremio-style plugins, debrid as the only source
 
-## Contexto
+## Context
 
-El diseño anterior era una app macOS con motor de audio propio, archivos locales y Real-Debrid, cuyo argumento era el bit-perfect. El usuario decidió cambiar el producto: **Stremio para música**. Además está construyendo para iOS, donde no hay hog mode, no hay escaneo de disco y el audio lo gobierna `AVAudioSession`.
+The previous design was a macOS app with its own audio engine, local files and
+Real-Debrid, arguing for bit-perfect output. The user changed the product:
+**Stremio for music**. The target was also iOS, where there is no hog mode, no
+disk scanning, and `AVAudioSession` governs audio.
 
-## Decisión
+## Decision
 
-1. **Plataforma: iOS 17+**, distribuida por sideload. El cliente macOS se congela; no es el producto.
-2. **El protocolo de plugins es el producto**, no un extra: manifiesto + `catalog`/`meta`/`stream`, con la forma de los addons de Stremio para que el ecosistema existente sea portable.
-3. **Debrid es la única fuente de reproducción** en V1. Un stream con `infoHash` se resuelve con la cuenta del usuario; uno con `url` se reproduce directo.
-4. **Se elimina la promesa de bit-perfect.** En iOS la ruta de audio no es controlable; la app informa la calidad de la fuente y la ruta activa (incluido AirPlay), sin prometer nada que no puede cumplir.
-5. **El eje de calidad se mantiene**: `QualityTier`, `QualityLadder` y el ranking determinista de fuentes pasan intactos; ahora ordenan `StreamCandidate`s en lugar de archivos locales.
+1. **Platform: iOS 17+**, distributed by sideload. The macOS client is frozen; it
+   is not the product.
+2. **The plugin protocol is the product**, not an extra: manifest +
+   `catalog`/`meta`/`stream`, shaped like Stremio addons so the existing ecosystem
+   is portable.
+3. **Debrid is the only playback source** in V1. A stream with `infoHash` is
+   resolved with the user's account; one with `url` plays directly.
+4. **The bit-perfect promise is dropped.** Audio routing is not controllable on
+   iOS; the app reports source quality and the active route (including AirPlay),
+   without promising what it cannot deliver.
+5. **The quality axis survives**: `QualityTier`, `QualityLadder` and deterministic
+   source ranking are untouched; they now order `StreamCandidate`s instead of local
+   files.
 
-## Consecuencias
+## Consequences
 
-- Todo el trabajo de audio nativo (HAL, hog mode, rate matching) sale de la ruta del producto; queda como referencia.
-- La identidad de pista se conserva porque es requisito del M4 (Apple Music, YT Music, Spotify como plugins).
-- Sin App Store: sideload, firma de 7 días y sin sandbox de revisión. Un cliente de torrents/debrid no pasa la guía 5.2.
-- El valor del producto pasa a ser la agregación y el ranking, no la pureza de audio. La UI de `ui-v3` sigue siendo válida para el reproductor; Descubrir/Plugins/Debrid son superficies nuevas.
+- All native audio work (HAL, hog mode, rate matching) leaves the product path; it
+  remains as reference.
+- Track identity is kept because it is required by M4 (Apple Music, YT Music,
+  Spotify as plugins).
+- No App Store: sideload, 7-day signing, no review sandbox. A torrent/debrid client
+  does not pass guideline 5.2.
+- Product value becomes aggregation and ranking, not audio purity. The `ui-v3`
+  player remains valid; Discover/Plugins/Debrid are new surfaces.
 
-Supersede parcialmente el ADR 0001 (macOS primero) y el 0007 en lo relativo a biblioteca local; el reproductor inmersivo del 0007 sigue vigente.
+Partially supersedes ADR 0001 (macOS first) and ADR 0007 regarding local library;
+the immersive player from 0007 remains.
+
+**Status:** superseded by ADR 0009: V1 ships as a macOS app again, signed ad-hoc
+and distributed from GitHub Releases, with local playback and demo plugins.

@@ -14,10 +14,10 @@ enum Destination: String, CaseIterable, Identifiable, Hashable {
 
   var title: String {
     switch self {
-    case .home: "Inicio"
-    case .search: "Buscar"
-    case .player: "Reproductor"
-    case .settings: "Ajustes"
+    case .home: t("Home")
+    case .search: t("Search")
+    case .player: t("Player")
+    case .settings: t("Settings")
     }
   }
 
@@ -39,8 +39,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
   var title: String {
     switch self {
     case .general: "General"
-    case .plugins: "Plugins"
-    case .about: "Acerca de"
+    case .plugins: t("Plugins")
+    case .about: t("About")
     }
   }
 }
@@ -52,9 +52,9 @@ enum Theme: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
-    case .system: "Sistema"
-    case .light: "Claro"
-    case .dark: "Oscuro"
+    case .system: t("System")
+    case .light: t("Light")
+    case .dark: t("Dark")
     }
   }
 
@@ -75,7 +75,7 @@ struct CatalogRow: Identifiable, Hashable {
   let items: [PluginItems.Item]
 }
 
-/// Pista reproducida, para "Continuar escuchando".
+/// Pista reproducida, para t("Continue listening").
 struct PlayedTrack: Identifiable, Hashable {
   let item: PluginItems.Item
   let pluginId: String?
@@ -87,7 +87,15 @@ struct PlayedTrack: Identifiable, Hashable {
 @MainActor
 final class AppModel: ObservableObject {
   enum PlayerMode: String, CaseIterable {
-    case art = "Portada", lyrics = "Letra", queue = "Cola"
+    case art, lyrics, queue
+
+    var title: String {
+      switch self {
+      case .art: t("Cover")
+      case .lyrics: t("Lyrics")
+      case .queue: t("Queue")
+      }
+    }
   }
 
   // Navegación
@@ -198,7 +206,7 @@ final class AppModel: ObservableObject {
     await loadForYou()
   }
 
-  /// "Para ti": cruza las primeras aficiones del perfil.
+  /// t("For you"): cruza las primeras aficiones del perfil.
   func loadForYou() async {
     guard let plugin = registry.enabled.first(where: { plugin in
       plugin.manifest.catalogs.contains { $0.id == "genre" }
@@ -252,10 +260,10 @@ final class AppModel: ObservableObject {
 
   // Reproductor
   @Published var mode: PlayerMode = .art
-  @Published var nowTitle = "Sin reproducción"
-  @Published var subtitle = "elige una pista en Inicio"
+  @Published var nowTitle = t("Nothing playing")
+  @Published var subtitle = t("pick a track on Home")
   @Published var qualityPillLabel = "—"
-  @Published var sourceLabel = "sin fuente"
+  @Published var sourceLabel = t("no source")
   @Published var currentTint: Color = .teal
   /// Color de fondo derivado de la portada (se anima al cambiar de pista).
   @Published var backdropBase: Color = Color(red: 0.05, green: 0.12, blue: 0.12)
@@ -269,6 +277,14 @@ final class AppModel: ObservableObject {
   @Published var theme: Theme {
     didSet { UserDefaults.standard.set(theme.rawValue, forKey: Self.themeKey) }
   }
+  @Published var language: AppLanguage {
+    didSet {
+      UserDefaults.standard.set(language.rawValue, forKey: Self.languageKey)
+      L10n.language = language
+    }
+  }
+  /// Primera apertura: aún no hay idioma elegido.
+  @Published var showLanguagePicker = false
   @Published var audioOutputDescription = "—"
 
   let player = StreamPlayer()
@@ -280,6 +296,7 @@ final class AppModel: ObservableObject {
   private static let pluginURLsKey = "pluginURLs"
   private static let disabledKey = "disabledPlugins"
   private static let themeKey = "ui.theme"
+  private static let languageKey = "app.language"
 
   /// El reproductor es un `ObservableObject` aparte: sin esto,SwiftUI no
   /// redibuja la onda ni el tiempo cuando cambia la posición.
@@ -303,7 +320,7 @@ final class AppModel: ObservableObject {
   // MARK: - ciclo de vida
 
   init() {
-    let seed = ["http://127.0.0.1:8790", "http://127.0.0.1:8791", "http://127.0.0.1:8792", "http://127.0.0.1:8793"]
+    let seed = ["http://127.0.0.1:8794", "http://127.0.0.1:8790", "http://127.0.0.1:8791", "http://127.0.0.1:8792", "http://127.0.0.1:8793"]
     let stored = UserDefaults.standard.stringArray(forKey: Self.pluginURLsKey) ?? []
     // Los plugins locales de demos anteriores se descartan; lo que el usuario
     // haya añadido fuera de localhost se conserva.
@@ -312,6 +329,12 @@ final class AppModel: ObservableObject {
     disabledIds = Set(UserDefaults.standard.stringArray(forKey: Self.disabledKey) ?? [])
     theme = Theme(rawValue: UserDefaults.standard.string(forKey: Self.themeKey) ?? "")
       ?? .system
+    let storedLanguage = UserDefaults.standard.string(forKey: Self.languageKey)
+      .flatMap(AppLanguage.init(rawValue:))
+    let resolvedLanguage = storedLanguage ?? .en
+    language = resolvedLanguage
+    L10n.language = resolvedLanguage
+    showLanguagePicker = storedLanguage == nil
     playlists = PlaylistStore.load()
     let storedProfile = UserProfileStore.load()
     profile = storedProfile
@@ -544,7 +567,7 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Crear y añadir en un paso desde la hoja "Añadir".
+  /// Crear y añadir en un paso desde la hoja t("Add").
   func createPlaylistAndAdd(item: PluginItems.Item, pluginId: String) {
     let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { return }
@@ -669,10 +692,11 @@ final class AppModel: ObservableObject {
   private static func score(_ candidate: StreamCandidate) -> Int {
     var total = 0
     let title = candidate.entry.title ?? ""
-    if title.hasPrefix("ya descargado en Soulseek") { total += 560 }
-    else if title.hasPrefix("ya descargado") { total += 500 }
-    else if candidate.entry.name == "Tu biblioteca" { total += 450 }
-    else if title.hasPrefix("en vivo") { total += 300 }
+    // Los titles son datos del plugin y van en inglés.
+    if title.hasPrefix("downloaded") { total += 560 }
+    else if title.hasPrefix("cached") { total += 500 }
+    else if candidate.entry.name == "Local Library" { total += 450 }
+    else if title.hasPrefix("live") { total += 300 }
     if let quality = candidate.entry.quality {
       if quality.codec == "flac" { total += 80 }
       if let depth = quality.bitDepth { total += depth >= 24 ? 60 : 40 }
@@ -762,7 +786,7 @@ final class AppModel: ObservableObject {
     errorMessage = nil
 
     guard let raw = candidate.entry.url, let url = URL(string: raw), url.scheme != nil else {
-      errorMessage = "esa fuente todavía no entrega audio: espera o elige otra calidad"
+      errorMessage = t("that source is not delivering audio yet: wait or choose another quality")
       showStreams = true
       return
     }
@@ -773,9 +797,10 @@ final class AppModel: ObservableObject {
     if resume > 0 { player.seek(to: resume) }
 
     nowTitle = selected?.name ?? candidate.label
-    subtitle = [selected?.artist, candidate.pluginId].compactMap { $0 }.joined(separator: " · ")
+    let pluginName = registry.plugin(for: candidate.pluginId)?.manifest.name ?? candidate.pluginId
+    subtitle = [selected?.artist, pluginName].compactMap { $0 }.joined(separator: " · ")
     qualityPillLabel = candidate.label
-    sourceLabel = candidate.pluginId
+    sourceLabel = registry.plugin(for: candidate.pluginId)?.manifest.name ?? candidate.pluginId
     currentTint = Self.tint(for: nowTitle)
     applyPaletteFromCover()
     if let item = selected {
@@ -794,7 +819,7 @@ final class AppModel: ObservableObject {
       guard let raw = candidate.entry.url else { return false }
       return !attemptedSources.contains(raw)
     }) else {
-      errorMessage = "ninguna fuente respondió: prueba otra calidad"
+      errorMessage = t("no source answered: try another quality")
       return
     }
     await play(next, keepPosition: true)
@@ -867,7 +892,7 @@ final class AppModel: ObservableObject {
     return lines
   }
 
-  /// "Del álbum" y "Recomendado" para el reproductor; los sirve el catálogo
+  /// t("From album") y "Recomendado" para el reproductor; los sirve el catálogo
   /// del plugin que publicó la pista.
   private func loadTrackInfo() {
     trackAlbum = []
@@ -907,15 +932,16 @@ final class AppModel: ObservableObject {
 
   func refreshAudioOutput() {
     guard let device = AudioDevice.defaultOutputDevice() else {
-      audioOutputDescription = "sin dispositivo de salida"
+      audioOutputDescription = t("no output device")
       return
     }
     let rate = AudioDevice.nominalSampleRate(device).map {
       String(format: "%.1f kHz", $0 / 1000)
-    } ?? "frecuencia desconocida"
+    } ?? t("unknown sample rate")
     if let bits = AudioDevice.deviceStreamFormat(device) {
       let format = bits.isFloat ? "float" : "int"
-      audioOutputDescription = "\(rate) · \(bits.bitDepth)-bit \(format) · \(bits.channels) canales"
+      audioOutputDescription = L10n.f("%@ · %d-bit %@ · %d channels",
+                                      rate, bits.bitDepth, format, bits.channels)
     } else {
       audioOutputDescription = rate
     }
@@ -934,14 +960,14 @@ final class AppModel: ObservableObject {
   static func describe(_ error: Error) -> String {
     if let plugin = error as? PluginError {
       switch plugin {
-      case .transport(let path): return "plugin inalcanzable: \(path)"
-      case .httpStatus(let code): return "plugin respondió \(code)"
-      case .decoding: return "el plugin devolvió JSON inválido"
-      case .timeout: return "el plugin no respondió a tiempo"
+      case .transport(let path): return L10n.f("unreachable plugin: %@", path)
+      case .httpStatus(let code): return L10n.f("plugin responded %@", String(code))
+      case .decoding: return t("plugin returned invalid JSON")
+      case .timeout: return t("plugin did not answer in time")
       }
     }
     if let install = error as? PluginInstallError, install == .unusable {
-      return "el plugin no ofrece recursos compatibles"
+      return t("plugin offers no compatible resources")
     }
     return String(describing: error)
   }

@@ -16,7 +16,7 @@ struct StreamSheet: View {
         HStack(alignment: .firstTextBaseline) {
           VStack(alignment: .leading, spacing: 2) {
             Text(model.selected?.name ?? "").font(.system(size: 15, weight: .semibold))
-            Text([model.selected?.artist, "\(model.streams.count) fuentes"]
+            Text([model.selected?.artist, sourceCountText(model.streams.count)]
               .compactMap { $0 }.joined(separator: " · "))
               .font(.system(size: 11)).foregroundStyle(.secondary)
           }
@@ -26,9 +26,9 @@ struct StreamSheet: View {
         }
 
         if model.streamsLoading {
-          HStack(spacing: 8) { ProgressView().controlSize(.small); Text("consultando plugins…").font(.system(size: 12)).foregroundStyle(.secondary) }
+          HStack(spacing: 8) { ProgressView().controlSize(.small); Text(t("querying plugins…")).font(.system(size: 12)).foregroundStyle(.secondary) }
         } else if model.streams.isEmpty {
-          Text("Ningún plugin devolvió fuentes para esta pista.")
+          Text(t("No plugin returned sources for this track."))
             .font(.system(size: 12)).foregroundStyle(.secondary)
         }
 
@@ -58,6 +58,16 @@ struct StreamSheet: View {
     .animation(.easeOut(duration: 0.2), value: model.streams.count)
   }
 
+  /// Dos letras del origen de la fuente (plugin o nombre de la fuente).
+  private static func badge(for candidate: StreamCandidate) -> String {
+    let source = candidate.entry.name ?? candidate.pluginId
+    let initials = source.split(separator: " ")
+      .compactMap { $0.first.map(String.init) }
+      .joined()
+    if initials.count >= 2 { return String(initials.prefix(2)).uppercased() }
+    return String(source.prefix(2)).uppercased()
+  }
+
   /// Las URLs de debrid llevan la clave en la query (`?token=…`): en pantalla
   /// se muestra origen y ruta, nunca el secreto.
 
@@ -66,7 +76,7 @@ struct StreamSheet: View {
     let playable = candidate.entry.url != nil
     let queued = !playable && candidate.entry.infoHash == nil
     HStack(spacing: 12) {
-      Text(String(candidate.pluginId.prefix(2)).uppercased())
+      Text(Self.badge(for: candidate))
         .font(.system(size: 9))
         .frame(width: 24, height: 24)
         .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
@@ -76,12 +86,12 @@ struct StreamSheet: View {
         Text(candidate.entry.url.map(Self.withoutQuery) ?? candidate.entry.infoHash ?? "—")
           .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
         if !playable && !queued {
-          Text("sin URL: el plugin debe resolverla con su debrid (página del plugin)")
+          Text(t("no URL: the plugin must resolve it with its debrid (plugin page)"))
             .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.9)).lineLimit(1)
         }
       }
       Spacer()
-      Text(playable ? "directo" : (queued ? "en cola" : "torrent"))
+      Text(playable ? t("direct") : (queued ? t("queued") : t("torrent")))
         .font(.system(size: 9)).foregroundStyle(.secondary)
       Image(systemName: playable ? "play.fill" : (queued ? "clock" : "exclamationmark.triangle"))
         .font(.system(size: 11))

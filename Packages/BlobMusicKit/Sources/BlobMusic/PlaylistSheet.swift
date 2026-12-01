@@ -19,25 +19,25 @@ struct PlaylistSheet: View {
           HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
               Text(playlist.name).font(.system(size: 15, weight: .semibold))
-              Text("\(playlist.entries.count) pista\(playlist.entries.count == 1 ? "" : "s")")
+              Text(trackCountText(playlist.entries.count))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Reproducir") {
+            Button(t("Play")) {
               model.playlistDetail = nil
               Task { await model.playPlaylist(id) }
             }
             .buttonStyle(.plain)
             .font(.system(size: 11.5))
             .disabled(playlist.entries.isEmpty)
-            Button("Borrar") { model.deletePlaylist(id) }
+            Button(t("Delete")) { model.deletePlaylist(id) }
               .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.orange)
             Button { model.playlistDetail = nil } label: { Image(systemName: "xmark") }
               .buttonStyle(.plain).foregroundStyle(.secondary)
           }
 
           if playlist.entries.isEmpty {
-            Text("Vacía. Añade pistas con clic derecho → Añadir a playlist.")
+            Text(t("Empty. Add tracks by right-clicking → Add to playlist."))
               .font(.system(size: 12)).foregroundStyle(.tertiary)
           } else {
             ScrollView {

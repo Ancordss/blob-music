@@ -20,7 +20,7 @@ struct ArtistSheet: View {
                        cornerRadius: 38, seed: artist.name)
             VStack(alignment: .leading, spacing: 2) {
               Text(artist.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-              Text("Artista").font(.system(size: 10.5)).foregroundStyle(.tertiary)
+              Text(t("Artist")).font(.system(size: 10.5)).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
             Button { model.artistDetail = nil } label: { Image(systemName: "xmark") }
@@ -30,12 +30,12 @@ struct ArtistSheet: View {
           if model.artistLoading {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text("cargando…").font(.system(size: 11)).foregroundStyle(.secondary)
+              Text(t("loading…")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
           }
 
           if !model.artistAlbums.isEmpty {
-            Text("Álbumes").font(.system(size: 11, weight: .semibold))
+            Text(t("Albums")).font(.system(size: 11, weight: .semibold))
               .foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
               HStack(alignment: .top, spacing: 12) {
@@ -62,7 +62,7 @@ struct ArtistSheet: View {
           }
 
           if !model.artistTracks.isEmpty {
-            Text("Populares").font(.system(size: 11, weight: .semibold))
+            Text(t("Popular")).font(.system(size: 11, weight: .semibold))
               .foregroundStyle(.secondary)
             ScrollView {
               VStack(spacing: 6) {

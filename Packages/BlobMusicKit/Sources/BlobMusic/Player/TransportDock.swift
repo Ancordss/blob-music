@@ -11,20 +11,20 @@ struct TransportDock: View {
     HStack(spacing: 8) {
       Text(model.qualityPillLabel)
         .dockPill()
-        .help("Calidad de la fuente en reproducción")
+        .help(t("Quality of the playing source"))
       Text(model.sourceLabel)
         .dockPill()
-        .help("Plugin que entregó la fuente")
-      dockButton("Calidad", systemImage: "slider.horizontal.3") {
+        .help(t("Plugin that provided the source"))
+      dockButton(t("Quality"), systemImage: "slider.horizontal.3") {
         model.showSources()
       }
-      .help("Cambiar la fuente sin perder el punto de reproducción")
+      .help(t("Switch source without losing the playback position"))
 
-      dockButton("Añadir", systemImage: "text.badge.plus") {
+      dockButton(t("Add"), systemImage: "text.badge.plus") {
         model.showAddToPlaylist = true
       }
       .disabled(model.selected == nil)
-      .help("Añadir la pista actual a una playlist")
+      .help(t("Add the current track to a playlist"))
       Spacer(minLength: 0)
       if let error = model.errorMessage {
         Text(error).font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1)

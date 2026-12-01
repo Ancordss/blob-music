@@ -32,8 +32,11 @@ public struct QualityTier: Hashable, Codable, Sendable, Comparable {
   public var label: String {
     let name = codec.rawValue.uppercased()
     if isLossless {
-      guard sampleRateHz > 0 else { return "\(name) \(bitDepth)-bit" }
-      return "\(name) \(bitDepth)/\(sampleRateHz / 1000)"
+      if sampleRateHz > 0 {
+        let depth = bitDepth > 0 ? "\(bitDepth)-bit/" : ""
+        return "\(name) \(depth)\(sampleRateHz / 1000)"
+      }
+      return bitDepth > 0 ? "\(name) \(bitDepth)-bit" : name
     }
     return bitrateKbps > 0 ? "\(name) \(bitrateKbps)" : name
   }
