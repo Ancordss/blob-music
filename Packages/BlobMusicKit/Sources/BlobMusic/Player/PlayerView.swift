@@ -153,7 +153,16 @@ struct PlayerView: View {
   private var queueList: some View {
     ScrollView(.vertical, showsIndicators: false) {
       VStack(alignment: .leading, spacing: 8) {
-        Text("Cola").font(.system(size: 22, weight: .semibold))
+        HStack {
+          Text("Cola").font(.system(size: 22, weight: .semibold))
+          Spacer()
+          if !model.queue.isEmpty {
+            Button("Vaciar") { model.clearQueue() }
+              .buttonStyle(.plain)
+              .font(.system(size: 11.5))
+              .foregroundStyle(.secondary)
+          }
+        }
 
         if model.queue.isEmpty {
           Text("La cola está vacía. Añade pistas con clic derecho → Añadir a la cola.")
@@ -187,6 +196,16 @@ struct PlayerView: View {
               .contentShape(RoundedRectangle(cornerRadius: 9))
             }
             .buttonStyle(.plain)
+            .contextMenu {
+              Button("Reproducir") { Task { await model.playQueueItem(at: index) } }
+              Divider()
+              Button("Mover arriba") { model.moveQueueItem(from: index, to: index - 1) }
+                .disabled(index == 0)
+              Button("Mover abajo") { model.moveQueueItem(from: index, to: index + 1) }
+                .disabled(index >= model.queue.count - 1)
+              Divider()
+              Button("Quitar de la cola") { model.removeQueueItem(at: index) }
+            }
           }
         }
       }

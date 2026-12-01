@@ -500,6 +500,39 @@ final class AppModel: ObservableObject {
     showNewPlaylist = true
   }
 
+  func removeQueueItem(at index: Int) {
+    guard queue.indices.contains(index) else { return }
+    queue.remove(at: index)
+    if let current = queueIndex {
+      if index < current {
+        queueIndex = current - 1
+      } else if index == current {
+        queueIndex = queue.isEmpty ? nil : min(current, queue.count - 1)
+      }
+    }
+  }
+
+  func moveQueueItem(from source: Int, to destination: Int) {
+    guard queue.indices.contains(source), queue.indices.contains(destination),
+          source != destination else { return }
+    let item = queue.remove(at: source)
+    queue.insert(item, at: destination)
+    if let current = queueIndex {
+      if source == current {
+        queueIndex = destination
+      } else if source < current && destination >= current {
+        queueIndex = current - 1
+      } else if source > current && destination <= current {
+        queueIndex = current + 1
+      }
+    }
+  }
+
+  func clearQueue() {
+    queue = []
+    queueIndex = nil
+  }
+
   func enqueue(_ item: PluginItems.Item) {
     if queue.isEmpty {
       queue = [item]
