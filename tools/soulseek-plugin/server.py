@@ -471,7 +471,10 @@ def live_entry(pick, state=None):
     if quality:
         entry["quality"] = {k: v for k, v in quality.items() if v}
 
-    if state:
+    if state is None:
+        entry.pop("url", None)
+        entry["title"] = "preparando · " + name
+    elif state:
         percent = state.get("percentComplete") or 0
         transferred = state.get("bytesTransferred") or 0
         place = state.get("placeInQueue")
@@ -522,36 +525,40 @@ def streams_for(raw_id):
     if not picks:
         return []
 
-    # Primero uno que pueda empezar ya (slot libre y sin cola); el de mejor
-    # calidad se encola aparte para tenerlo listo sin hacer esperar.
-    fast = next((p for p in picks if p["slot"] and not p["queue"]), picks[0])
-    pick = fast
-    status, data = slskd(
-        base, key, "POST",
-        "transfers/downloads/" + urllib.parse.quote(pick["username"], safe=""),
-        [{"filename": pick["filename"], "size": pick["size"]}])
-    if not 200 <= status < 300:
-        # Ya estaba en cola (o el plugin se reinició): se adopta el transfer.
-        existing = existing_transfer(base, key, pick["filename"])
-        if not existing:
-            return [{"name": "Soulseek",
-                     "title": "slskd rechazó la descarga · revisa la sesión"}]
-        pick = existing
+    # Primero uno que pueda empezar ya (slot libre y sin cola); si slskd
+    # rechaza ese archivo (duplicado, peer caído) se prueba el siguiente.
+    ordered = []
+    fast = next((p for p in picks if p["slot"] and not p["queue"]), None)
+    if fast:
+        ordered.append(fast)
+    ordered += [p for p in picks if p["filename"] != (fast or {}).get("filename")]
 
+    # Hasta tres archivos distintos de la pista, para que la hoja de calidad
+    # ofrezca alternativas reales (FLAC, 320, otro peer).
+    chosen = []
+    for candidate in ordered[:5]:
+        if len(chosen) >= 3:
+            break
+        if any(c["filename"] == candidate["filename"] for c in chosen):
+            continue
+        status, data = slskd(
+            base, key, "POST",
+            "transfers/downloads/" + urllib.parse.quote(candidate["username"], safe=""),
+            [{"filename": candidate["filename"], "size": candidate["size"]}])
+        if 200 <= status < 300:
+            chosen.append(candidate)
+            continue
+        existing = existing_transfer(base, key, candidate["filename"])
+        if existing:
+            chosen.append(dict(candidate, **existing))
+
+    if not chosen:
+        # Ningún peer aceptó: que la app siga con otras fuentes.
+        return []
+    pick = chosen[0]
     _downloads[raw_id] = pick
-    best = picks[0]
-    if best["filename"] != pick["filename"]:
-        threading.Thread(target=enqueue_only, args=(base, key, best), daemon=True).start()
-    return [live_entry(pick, transfer_state(base, key, pick["username"], pick["filename"]))]
-
-
-def enqueue_only(base, key, pick):
-    try:
-        slskd(base, key, "POST",
-              "transfers/downloads/" + urllib.parse.quote(pick["username"], safe=""),
-              [{"filename": pick["filename"], "size": pick["size"]}])
-    except Exception as error:
-        sys.stderr.write("[soulseek] cola secundaria: %s\n" % error)
+    return [live_entry(c, transfer_state(base, key, c["username"], c["filename"]))
+            for c in chosen]
 
 
 def existing_transfer(base, key, filename):

@@ -64,6 +64,7 @@ struct StreamSheet: View {
   @ViewBuilder
   private func row(_ candidate: StreamCandidate) -> some View {
     let playable = candidate.entry.url != nil
+    let queued = !playable && candidate.entry.infoHash == nil
     HStack(spacing: 12) {
       Text(String(candidate.pluginId.prefix(2)).uppercased())
         .font(.system(size: 9))
@@ -74,17 +75,17 @@ struct StreamSheet: View {
           .font(.system(size: 12.5)).lineLimit(2)
         Text(candidate.entry.url.map(Self.withoutQuery) ?? candidate.entry.infoHash ?? "—")
           .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
-        if !playable && candidate.entry.title == nil {
+        if !playable && !queued {
           Text("sin URL: el plugin debe resolverla con su debrid (página del plugin)")
             .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.9)).lineLimit(1)
         }
       }
       Spacer()
-      Text(playable ? "directo" : "torrent")
+      Text(playable ? "directo" : (queued ? "en cola" : "torrent"))
         .font(.system(size: 9)).foregroundStyle(.secondary)
-      Image(systemName: playable ? "play.fill" : "exclamationmark.triangle")
+      Image(systemName: playable ? "play.fill" : (queued ? "clock" : "exclamationmark.triangle"))
         .font(.system(size: 11))
-        .foregroundStyle(playable ? Color.primary : Color.orange)
+        .foregroundStyle(playable ? Color.primary : (queued ? Color.secondary : Color.orange))
     }
     .padding(10)
     .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
