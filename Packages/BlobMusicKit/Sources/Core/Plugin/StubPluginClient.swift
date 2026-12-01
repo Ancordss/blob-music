@@ -24,6 +24,10 @@ public final class StubPluginClient: PluginClient, @unchecked Sendable {
     try decode(StreamResponse.self, path: "stream/\(type)/\(id).json", target: target)
   }
 
+  public func lyrics(from target: PluginTarget, type: String, id: String) async throws -> LyricsPayload? {
+    nil
+  }
+
   public func meta(from target: PluginTarget, type: String, id: String) async throws -> PluginItems.Item? {
     nil
   }

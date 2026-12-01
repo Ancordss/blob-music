@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PluginInstallError: Error, Equatable, Sendable {
-  /// El manifiesto es válido pero no sirve catálogos ni streams: no aporta nada.
+  /// El manifiesto es válido pero no aporta nada que la app sepa usar.
   case unusable
 }
 
@@ -15,7 +15,8 @@ public struct PluginInstaller: Sendable {
   public func install(from url: URL) async throws -> InstalledPlugin {
     let base = Self.baseURL(from: url)
     let manifest = try await client.manifest(from: PluginTarget(discovering: base))
-    guard manifest.servesStreams || manifest.servesCatalogs else {
+    guard manifest.servesStreams || manifest.servesCatalogs
+            || manifest.resources.contains(.lyrics) else {
       throw PluginInstallError.unusable
     }
     return InstalledPlugin(manifest: manifest, base: base, enabled: true)

@@ -8,7 +8,7 @@ import Foundation
 /// Recursos desconocidos (por ejemplo `subtitles`) se ignoran, no rompen el manifiesto.
 public struct PluginManifest: Decodable, Hashable, Sendable {
   public enum Resource: String, Codable, Hashable, Sendable {
-    case catalog, meta, stream
+    case catalog, meta, stream, lyrics
   }
 
   public struct Catalog: Decodable, Hashable, Sendable {

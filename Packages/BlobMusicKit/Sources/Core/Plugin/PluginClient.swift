@@ -35,4 +35,12 @@ public protocol PluginClient: Sendable {
   func streams(from target: PluginTarget, type: String, id: String) async throws -> StreamResponse
   func search(from target: PluginTarget, type: String, catalogId: String, query: String) async throws -> PluginItems
   func meta(from target: PluginTarget, type: String, id: String) async throws -> PluginItems.Item?
+  func lyrics(from target: PluginTarget, type: String, id: String) async throws -> LyricsPayload?
+}
+
+/// Letra tal como la publica un plugin con recurso `lyrics`.
+public struct LyricsPayload: Decodable, Sendable {
+  public let plain: String?
+  public let synced: String?
+  public let source: String?
 }

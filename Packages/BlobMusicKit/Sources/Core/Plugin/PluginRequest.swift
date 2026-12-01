@@ -30,6 +30,10 @@ public enum PluginRequest {
     path(base, ["catalog", type, id, "\(key)=\(value).json"])
   }
 
+  public static func lyrics(_ base: URL, type: String, id: String) -> URL {
+    path(base, ["lyrics", type, "\(id).json"])
+  }
+
   public static func meta(_ base: URL, type: String, id: String) -> URL {
     path(base, ["meta", type, "\(id).json"])
   }

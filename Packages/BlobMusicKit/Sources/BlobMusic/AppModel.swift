@@ -142,6 +142,11 @@ final class AppModel: ObservableObject {
   @Published var artistAlbums: [PluginItems.Item] = []
   @Published var artistLoading = false
 
+  // Letra
+  @Published var lyrics: LyricsModel?
+  @Published var lyricsLoading = false
+  private var lyricsToken = 0
+
   // Información de la pista en el reproductor
   @Published var trackAlbum: [PluginItems.Item] = []
   @Published var trackSimilar: [PluginItems.Item] = []
@@ -200,7 +205,7 @@ final class AppModel: ObservableObject {
   // MARK: - ciclo de vida
 
   init() {
-    let seed = ["http://127.0.0.1:8790", "http://127.0.0.1:8791", "http://127.0.0.1:8792"]
+    let seed = ["http://127.0.0.1:8790", "http://127.0.0.1:8791", "http://127.0.0.1:8792", "http://127.0.0.1:8793"]
     let stored = UserDefaults.standard.stringArray(forKey: Self.pluginURLsKey) ?? []
     // Los plugins locales de demos anteriores se descartan; lo que el usuario
     // haya añadido fuera de localhost se conserva.
@@ -614,6 +619,7 @@ final class AppModel: ObservableObject {
     nav = .player
     showStreams = false
     loadTrackInfo()
+    loadLyrics()
   }
 
   /// Una fuente que no arranca (peer caído, enlace caducado) no debe dejar al
@@ -627,6 +633,73 @@ final class AppModel: ObservableObject {
       return
     }
     await play(next, keepPosition: true)
+  }
+
+  /// La letra la sirve el primer plugin que publica el recurso `lyrics`.
+  func loadLyrics() {
+    guard let item = selected else {
+      lyrics = nil
+      return
+    }
+    let candidates = registry.enabled.filter {
+      $0.manifest.resources.contains(.lyrics) && $0.manifest.accepts(id: item.id)
+    }
+    guard let plugin = candidates.first else {
+      lyrics = nil
+      lyricsLoading = false
+      return
+    }
+    lyricsToken += 1
+    let token = lyricsToken
+    lyricsLoading = true
+    Task {
+      let payload = try? await client.lyrics(from: PluginTarget(plugin: plugin),
+                                             type: item.type, id: item.id)
+      guard token == lyricsToken else { return }
+      lyrics = Self.buildLyrics(from: payload)
+      lyricsLoading = false
+    }
+  }
+
+  private static func buildLyrics(from payload: LyricsPayload?) -> LyricsModel? {
+    guard let payload else { return nil }
+    var lines: [LyricLine] = []
+    if let synced = payload.synced { lines = parseLRC(synced) }
+    if lines.isEmpty, let plain = payload.plain {
+      lines = plain.split(separator: "\n", omittingEmptySubsequences: false)
+        .enumerated()
+        .map { LyricLine(id: $0.offset, timeMs: nil, text: String($0.element)) }
+    }
+    guard !lines.isEmpty else { return nil }
+    return LyricsModel(plain: payload.plain, lines: lines)
+  }
+
+  private static func parseLRC(_ text: String) -> [LyricLine] {
+    let pattern = #"\[(\d+):(\d+)(?:[.:](\d+))?\]"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+    var lines: [LyricLine] = []
+    var index = 0
+    for raw in text.split(separator: "\n") {
+      let string = String(raw)
+      let range = NSRange(string.startIndex..., in: string)
+      guard let match = regex.firstMatch(in: string, range: range),
+            let minutes = Range(match.range(at: 1), in: string),
+            let seconds = Range(match.range(at: 2), in: string) else { continue }
+      var fraction = 0
+      if match.range(at: 3).location != NSNotFound,
+         let part = Range(match.range(at: 3), in: string),
+         let value = Int(string[part]) {
+        fraction = value < 100 ? value * 10 : value
+      }
+      let timeMs = (Int(string[minutes]) ?? 0) * 60_000
+        + (Int(string[seconds]) ?? 0) * 1000 + fraction
+      let content = string[Range(match.range(at: 0), in: string)!.upperBound...]
+        .trimmingCharacters(in: .whitespaces)
+      if content.isEmpty { continue }
+      lines.append(LyricLine(id: index, timeMs: timeMs, text: content))
+      index += 1
+    }
+    return lines
   }
 
   /// "Del álbum" y "Recomendado" para el reproductor; los sirve el catálogo
@@ -703,7 +776,7 @@ final class AppModel: ObservableObject {
       }
     }
     if let install = error as? PluginInstallError, install == .unusable {
-      return "el plugin no sirve catálogos ni fuentes"
+      return "el plugin no ofrece recursos compatibles"
     }
     return String(describing: error)
   }

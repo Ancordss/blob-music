@@ -15,24 +15,14 @@ struct TransportDock: View {
       Text(model.sourceLabel)
         .dockPill()
         .help("Plugin que entregó la fuente")
-      Button {
+      dockButton("Calidad", systemImage: "slider.horizontal.3") {
         model.showSources()
-      } label: {
-        Label("Calidad", systemImage: "slider.horizontal.3")
-          .font(.system(size: 12, weight: .medium))
-          .dockPill()
       }
-      .buttonStyle(.plain)
-      .disabled(model.streams.isEmpty)
       .help("Cambiar la fuente sin perder el punto de reproducción")
-      Button {
+
+      dockButton("Añadir", systemImage: "text.badge.plus") {
         model.showAddToPlaylist = true
-      } label: {
-        Label("Añadir", systemImage: "text.badge.plus")
-          .font(.system(size: 12, weight: .medium))
-          .dockPill()
       }
-      .buttonStyle(.plain)
       .disabled(model.selected == nil)
       .help("Añadir la pista actual a una playlist")
       Spacer(minLength: 0)
@@ -50,6 +40,18 @@ struct TransportDock: View {
         .frame(height: 120)
         .allowsHitTesting(false)
     }
+  }
+}
+
+private extension TransportDock {
+  func dockButton(_ title: String, systemImage: String,
+                  action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Label(title, systemImage: systemImage)
+        .font(.system(size: 12, weight: .medium))
+        .dockPill()
+    }
+    .buttonStyle(.plain)
   }
 }
 

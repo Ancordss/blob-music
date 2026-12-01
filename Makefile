@@ -21,6 +21,8 @@ indexer-plugin:
 	python3 tools/indexer-plugin/server.py 8791
 soulseek-plugin:
 	python3 tools/soulseek-plugin/server.py 8792
+lyrics-plugin:
+	python3 tools/lyrics-plugin/server.py 8793
 
 clean:
 	rm -rf $(PKG)/.build

@@ -26,10 +26,14 @@ struct PlayerView: View {
               .padding(.bottom, 12)
             }
           }
+        case .lyrics: LyricsView()
         case .queue: queueList
         default: CoverStage()
         }
       }
+      .id(model.mode)
+      .transition(.opacity)
+      .animation(.easeInOut(duration: 0.22), value: model.mode)
       WaveformScrubber()
       TransportControls()
       if model.focusMode {

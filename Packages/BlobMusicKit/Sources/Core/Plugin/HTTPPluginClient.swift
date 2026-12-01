@@ -40,6 +40,14 @@ public struct HTTPPluginClient: PluginClient {
                   target, timeout: timeout)
   }
 
+  public func lyrics(from target: PluginTarget, type: String,
+                     id: String) async throws -> LyricsPayload? {
+    struct Envelope: Decodable { let lyrics: LyricsPayload? }
+    let envelope = try await get(Envelope.self,
+                                 PluginRequest.lyrics(target.base, type: type, id: id), target)
+    return envelope.lyrics
+  }
+
   public func meta(from target: PluginTarget, type: String,
                    id: String) async throws -> PluginItems.Item? {
     struct Envelope: Decodable { let meta: PluginItems.Item? }
