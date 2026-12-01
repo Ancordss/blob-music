@@ -15,13 +15,16 @@ struct PlayerView: View {
       Group {
         switch model.mode {
         case .art:
-          ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 20) {
-              CoverStage(maxSide: model.focusMode ? 560 : 430)
-                .frame(height: model.focusMode ? 560 : 430)
-              infoShelves
+          if model.focusMode {
+            CoverStage(maxSide: 560)
+          } else {
+            ScrollView(.vertical, showsIndicators: false) {
+              VStack(spacing: 20) {
+                CoverStage(maxSide: 430).frame(height: 430)
+                infoShelves
+              }
+              .padding(.bottom, 12)
             }
-            .padding(.bottom, 12)
           }
         case .queue: queueList
         default: CoverStage()
