@@ -428,7 +428,12 @@ def search_albums(key, term, limit=20):
 def search_artists(key, term, limit=12):
     payload = api(key, "artist.search", artist=term, limit=limit)
     results = ((payload.get("results") or {}).get("artistmatches") or {}).get("artist") or []
-    return [as_artist(a.get("name"), a.get("image")) for a in results if a.get("name")]
+    artists = [as_artist(a.get("name"), a.get("image")) for a in results if a.get("name")]
+    # Last.fm devuelve "Radiohead - Topic", "Тribute", "radıohead"…: se queda
+    # lo que coincide de verdad y, si no hay nada, lo que vino.
+    wanted = normalizeish(term)
+    exact = [a for a in artists if normalizeish(a.get("name")) == wanted]
+    return exact or artists
 
 
 def artist_tracks(key, name, limit=12):

@@ -168,9 +168,13 @@ public struct PluginSearch: Sendable {
 
     let groups = registry.enabled.compactMap { plugin -> PluginGroup? in
       guard let items = collected[plugin.id], !items.isEmpty else { return nil }
-      // artist.search devuelve "Radiohead" y "radiohead": se colapsan.
+      // Last.fm devuelve "Radiohead", "radiohead" o con caracteres raros:
+      // se comparan solo letras y números.
       var seen = Set<String>()
-      let unique = items.filter { seen.insert($0.type + "|" + $0.name.lowercased()).inserted }
+      let unique = items.filter {
+        let key = $0.type + "|" + $0.name.lowercased().filter { $0.isLetter || $0.isNumber }
+        return seen.insert(key).inserted
+      }
       return PluginGroup(pluginId: plugin.id, pluginName: plugin.manifest.name, items: unique)
     }
     return GroupedResult(groups: groups, failures: Array(Set(failures)).sorted())

@@ -18,14 +18,6 @@ struct DashboardView: View {
           if model.loadingPlugins {
             ProgressView().controlSize(.small)
           }
-          Button("Recargar") { Task { await model.reloadPlugins() } }
-            .buttonStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-          Button("Ajustes") { model.nav = .settings }
-            .buttonStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
         }
 
         GlobalSearchField(focused: $searchFocused)
@@ -182,12 +174,17 @@ struct DashboardView: View {
 
   /// Mezcla corta para la portada: pistas, pero también álbumes y artistas.
   private func previewItems(_ items: [PluginItems.Item]) -> [PluginItems.Item] {
+    var seen = Set<String>()
+    let unique = items.filter {
+      let key = $0.type + "|" + $0.name.lowercased().filter { $0.isLetter || $0.isNumber }
+      return seen.insert(key).inserted
+    }
     var picked: [PluginItems.Item] = []
     for type in ["track", "album", "artist"] {
       let limit = type == "track" ? 3 : 2
-      picked += items.filter { $0.type == type }.prefix(limit)
+      picked += unique.filter { $0.type == type }.prefix(limit)
     }
-    return picked.isEmpty ? Array(items.prefix(previewLimit)) : picked
+    return picked.isEmpty ? Array(unique.prefix(previewLimit)) : picked
   }
 
   private var continueListening: some View {
@@ -338,15 +335,22 @@ struct TrackRow: View {
     }
     .buttonStyle(.plain)
     .contextMenu {
+      Button("Reproducir ahora") {
+        Task { await model.open(item, pluginId: pluginId) }
+      }
+      Button("Añadir a la cola") {
+        model.enqueue(item)
+      }
+      Divider()
       Menu("Añadir a playlist") {
-        if model.playlists.isEmpty {
-          Button("Crea una playlist en Inicio") {}.disabled(true)
-        } else {
-          ForEach(model.playlists) { playlist in
-            Button(playlist.name) {
-              model.addToPlaylist(playlist.id, item: item, pluginId: pluginId)
-            }
+        ForEach(model.playlists) { playlist in
+          Button(playlist.name) {
+            model.addToPlaylist(playlist.id, item: item, pluginId: pluginId)
           }
+        }
+        if !model.playlists.isEmpty { Divider() }
+        Button("Nueva playlist…") {
+          model.beginPlaylist(with: item, pluginId: pluginId)
         }
       }
     }

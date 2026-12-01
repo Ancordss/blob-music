@@ -128,6 +128,8 @@ final class AppModel: ObservableObject {
   @Published var newPlaylistName = ""
   @Published var showNewPlaylist = false
   @Published var showAddToPlaylist = false
+  private var pendingPlaylistItem: PluginItems.Item?
+  private var pendingPlaylistPluginId: String?
 
   // Álbumes
   @Published var albumDetail: PluginItems.Item?
@@ -477,10 +479,34 @@ final class AppModel: ObservableObject {
   func createPlaylist() {
     let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { return }
-    playlists.append(Playlist(name: name))
+    let playlist = Playlist(name: name)
+    playlists.append(playlist)
+    // Si venía del menú contextual, la pista entra en la playlist nueva.
+    if let item = pendingPlaylistItem {
+      addToPlaylist(playlist.id, item: item, pluginId: pendingPlaylistPluginId ?? "")
+      pendingPlaylistItem = nil
+      pendingPlaylistPluginId = nil
+    }
     persistPlaylists()
     newPlaylistName = ""
     showNewPlaylist = false
+  }
+
+  /// Preparar la creación de una playlist a la que luego se añadirá `item`.
+  func beginPlaylist(with item: PluginItems.Item, pluginId: String?) {
+    pendingPlaylistItem = item
+    pendingPlaylistPluginId = pluginId
+    newPlaylistName = ""
+    showNewPlaylist = true
+  }
+
+  func enqueue(_ item: PluginItems.Item) {
+    if queue.isEmpty {
+      queue = [item]
+      queueIndex = 0
+    } else if !queue.contains(where: { $0.id == item.id }) {
+      queue.append(item)
+    }
   }
 
   /// Crear y añadir en un paso desde la hoja "Añadir".

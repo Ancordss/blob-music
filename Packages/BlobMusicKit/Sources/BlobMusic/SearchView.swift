@@ -88,7 +88,12 @@ struct SearchView: View {
               Spacer()
             }
             ForEach(["track", "album", "artist"], id: \.self) { type in
-              let items = group.items.filter { $0.type == type }
+              var seen = Set<String>()
+              let items = group.items.filter {
+                guard $0.type == type else { return false }
+                let key = $0.name.lowercased().filter { $0.isLetter || $0.isNumber }
+                return seen.insert(key).inserted
+              }
               if !items.isEmpty {
                 Text(Self.title(for: type))
                   .font(.system(size: 10, weight: .semibold))
