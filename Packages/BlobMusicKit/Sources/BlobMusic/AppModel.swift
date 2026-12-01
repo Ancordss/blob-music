@@ -142,6 +142,70 @@ final class AppModel: ObservableObject {
   @Published var artistAlbums: [PluginItems.Item] = []
   @Published var artistLoading = false
 
+  // Perfil y géneros
+  @Published var profile = UserProfile()
+  @Published var onboardingVisible = false
+  @Published var onboardingGenres: Set<String> = []
+  @Published var forYou: [PluginItems.Item] = []
+  @Published var genres: [String] = ["rock", "pop", "hip-hop", "electronic",
+                                     "jazz", "r&b", "metal", "indie",
+                                     "reggaeton", "classical"]
+  @Published var activeGenre = "rock"
+  @Published var genreTracks: [PluginItems.Item] = []
+  @Published var genreLoading = false
+  @Published var genrePluginId: String?
+
+  func toggleOnboardingGenre(_ genre: String) {
+    if onboardingGenres.contains(genre) {
+      onboardingGenres.remove(genre)
+    } else {
+      onboardingGenres.insert(genre)
+    }
+  }
+
+  func finishOnboarding() async {
+    let chosen = Array(onboardingGenres)
+    profile = UserProfile(genres: chosen.isEmpty ? ["rock"] : chosen, onboardingDone: true)
+    UserProfileStore.save(profile)
+    genres = profile.genres + genres.filter { !profile.genres.contains($0) }
+    activeGenre = profile.genres.first ?? "rock"
+    withAnimation(.easeInOut(duration: 0.35)) { onboardingVisible = false }
+    await loadGenre(activeGenre)
+    await loadForYou()
+  }
+
+  /// "Para ti": cruza las primeras aficiones del perfil.
+  func loadForYou() async {
+    guard let plugin = registry.enabled.first(where: { plugin in
+      plugin.manifest.catalogs.contains { $0.id == "genre" }
+    }) else { return }
+    let target = PluginTarget(plugin: plugin)
+    var picked: [PluginItems.Item] = []
+    var seen = Set<String>()
+    for genre in profile.genres.prefix(2) {
+      let response = try? await client.catalog(from: target, type: "track", id: "genre",
+                                               extra: "genre", value: genre, timeout: 20)
+      for item in (response?.items ?? []).shuffled().prefix(8) {
+        if seen.insert(item.id).inserted { picked.append(item) }
+      }
+    }
+    forYou = Array(picked.prefix(16))
+  }
+
+  func loadGenre(_ genre: String) async {
+    activeGenre = genre
+    genreLoading = true
+    defer { genreLoading = false }
+    guard let plugin = registry.enabled.first(where: { plugin in
+      plugin.manifest.catalogs.contains { $0.id == "genre" }
+    }) else { return }
+    genrePluginId = plugin.id
+    let response = try? await client.catalog(from: PluginTarget(plugin: plugin),
+                                             type: "track", id: "genre",
+                                             extra: "genre", value: genre, timeout: 20)
+    genreTracks = response?.items ?? []
+  }
+
   // Letra
   @Published var lyrics: LyricsModel?
   @Published var lyricsLoading = false
@@ -215,12 +279,20 @@ final class AppModel: ObservableObject {
     theme = Theme(rawValue: UserDefaults.standard.string(forKey: Self.themeKey) ?? "")
       ?? .system
     playlists = PlaylistStore.load()
+    let storedProfile = UserProfileStore.load()
+    profile = storedProfile
+    onboardingVisible = !storedProfile.onboardingDone
     client = HTTPPluginClient()
     player.onFailure = { [weak self] url in
       Task { @MainActor in await self?.handlePlaybackFailure(url) }
     }
     playerCancellable = player.objectWillChange.sink { [weak self] _ in
       self?.objectWillChange.send()
+    }
+    if !storedProfile.genres.isEmpty {
+      let preferred = storedProfile.genres
+      genres = preferred + genres.filter { !preferred.contains($0) }
+      activeGenre = preferred.first ?? "rock"
     }
   }
 

@@ -8,6 +8,48 @@ struct SearchView: View {
   @EnvironmentObject private var model: AppModel
   @FocusState private var searchFocused: Bool
 
+  private var genreRecommendations: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Recomendaciones por género")
+        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(model.genres, id: \.self) { genre in
+            Button(genre.uppercased()) {
+              Task { await model.loadGenre(genre) }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5, weight: .semibold))
+            .padding(.horizontal, 13).frame(height: 30)
+            .background(model.activeGenre == genre
+                        ? Color.primary.opacity(0.14) : Color.primary.opacity(0.05), in: Capsule())
+            .foregroundStyle(model.activeGenre == genre ? Color.primary : Color.secondary)
+          }
+        }
+        .padding(.vertical, 2)
+      }
+      .defaultScrollAnchor(.leading)
+
+      if model.genreLoading {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text("buscando en \(model.activeGenre)…")
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+      } else {
+        ForEach(model.genreTracks) { item in
+          MediaRow(item: item, pluginId: model.genrePluginId ?? "")
+          Divider().opacity(0.4)
+        }
+      }
+    }
+    .card()
+    .task {
+      if model.genreTracks.isEmpty { await model.loadGenre(model.activeGenre) }
+    }
+  }
+
   private static func title(for type: String) -> String {
     switch type {
     case "album": return "ÁLBUMES"
@@ -24,8 +66,7 @@ struct SearchView: View {
         GlobalSearchField(focused: $searchFocused)
 
         if model.query.isEmpty {
-          Text("Escribe y pulsa Intro: se consulta a todos los plugins a la vez.")
-            .font(.system(size: 12)).foregroundStyle(.secondary)
+          genreRecommendations
         } else if model.searching && model.searchGroups.isEmpty {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)

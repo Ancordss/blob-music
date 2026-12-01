@@ -38,6 +38,8 @@ struct DashboardView: View {
 
         playlistsSection
 
+        forYouSection
+
         if model.rows.isEmpty && !model.loadingPlugins {
           Text(model.plugins.isEmpty
             ? "Sin plugins. Instala uno en Ajustes → Plugins."
@@ -55,6 +57,47 @@ struct DashboardView: View {
     }
     .onChange(of: model.searchFocusTick) { _, _ in
       if model.consumeSearchFocus() { searchFocused = true }
+    }
+  }
+
+  private var forYouSection: some View {
+    Group {
+      if model.forYou.isEmpty {
+        EmptyView()
+      } else {
+        VStack(alignment: .leading, spacing: 10) {
+          Text("Para ti")
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 14) {
+              ForEach(model.forYou) { item in
+                Button {
+                  Task { await model.open(item, pluginId: model.genrePluginId) }
+                } label: {
+                  VStack(alignment: .leading, spacing: 6) {
+                    CoverImage(url: item.poster.flatMap(URL.init(string:)), size: 120,
+                               cornerRadius: 11, seed: item.name)
+                    Text(item.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                    Text(item.artist ?? "").font(.system(size: 10))
+                      .foregroundStyle(.secondary).lineLimit(1)
+                  }
+                  .frame(width: 120)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .hoverLift()
+              }
+            }
+            .padding(.vertical, 2)
+          }
+          .defaultScrollAnchor(.leading)
+        }
+      }
+    }
+    .task {
+      if model.forYou.isEmpty && model.profile.onboardingDone {
+        await model.loadForYou()
+      }
     }
   }
 

@@ -74,15 +74,44 @@ struct LyricsView: View {
   @ViewBuilder
   private func lineView(_ line: LyricLine, synced: Bool) -> some View {
     let isCurrent = synced && line.id == currentIndex
-    Text(line.text)
-      .font(.system(size: isCurrent ? 23 : 17,
-                    weight: isCurrent ? .semibold : .regular))
-      .foregroundStyle(isCurrent ? Color.primary : Color.secondary.opacity(0.55))
-      .multilineTextAlignment(.center)
-      .lineSpacing(3)
-      .frame(maxWidth: .infinity, alignment: .center)
-      .scaleEffect(isCurrent ? 1.0 : 0.985)
-      .animation(.easeInOut(duration: 0.3), value: isCurrent)
+
+    ZStack {
+      Text(line.text)
+        .foregroundStyle(isCurrent ? Color.primary.opacity(0.30)
+                                   : Color.secondary.opacity(0.55))
+
+      if isCurrent {
+        Text(line.text)
+          .foregroundStyle(Color.primary)
+          .mask(alignment: .leading) {
+            GeometryReader { geometry in
+              Rectangle()
+                .fill(LinearGradient(colors: [.black, .black, .clear],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: max(1, geometry.size.width * currentProgress))
+            }
+          }
+      }
+    }
+    .font(.system(size: isCurrent ? 23 : 17,
+                  weight: isCurrent ? .semibold : .regular))
+    .multilineTextAlignment(.center)
+    .lineSpacing(3)
+    .frame(maxWidth: .infinity, alignment: .center)
+    .scaleEffect(isCurrent ? 1.0 : 0.985)
+    .animation(.easeInOut(duration: 0.3), value: isCurrent)
+    .animation(.linear(duration: 0.22), value: currentProgress)
+  }
+
+  /// Fracción de la línea actual ya cantada, para iluminarla de izquierda a
+  /// derecha como un karaoke.
+  private var currentProgress: Double {
+    guard let lines = model.lyrics?.lines, let index = currentIndex,
+          let start = lines.first(where: { $0.id == index })?.timeMs else { return 0 }
+    let nextStart = lines.first(where: { $0.id > index && $0.timeMs != nil })?.timeMs
+    let end = max(nextStart ?? (start + 4000), start + 1)
+    let ratio = Double(model.positionMs - start) / Double(end - start)
+    return min(max(ratio, 0), 1)
   }
 
   private var currentIndex: Int? {

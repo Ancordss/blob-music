@@ -63,6 +63,9 @@ struct RootView: View {
       if model.artistDetail != nil {
         ArtistSheet()
       }
+      if model.onboardingVisible {
+        OnboardingView()
+      }
     }
     .animation(.easeInOut(duration: 0.22), value: model.nav)
     .animation(.easeOut(duration: 0.24), value: model.showStreams)
@@ -70,6 +73,7 @@ struct RootView: View {
     .animation(.easeOut(duration: 0.24), value: model.showAddToPlaylist)
     .animation(.easeOut(duration: 0.24), value: model.albumDetail)
     .animation(.easeOut(duration: 0.24), value: model.artistDetail)
+    .animation(.easeInOut(duration: 0.35), value: model.onboardingVisible)
     .alert("Nueva playlist", isPresented: $model.showNewPlaylist) {
       TextField("Nombre", text: $model.newPlaylistName)
       Button("Crear") { model.createPlaylist() }

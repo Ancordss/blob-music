@@ -122,6 +122,8 @@ MANIFEST = {
          "extra": [{"name": "search", "isRequired": True}]},
         {"type": "track", "id": "albumfortrack", "name": "Del álbum",
          "extra": [{"name": "track", "isRequired": True}]},
+        {"type": "track", "id": "genre", "name": "Por género",
+         "extra": [{"name": "genre", "isRequired": True}]},
         {"type": "track", "id": "similar", "name": "Recomendado",
          "extra": [{"name": "track", "isRequired": True}]},
         {"type": "track", "id": "artisttracks", "name": "Pistas del artista",
@@ -549,6 +551,22 @@ def album_for_track(key, raw_track):
     return album_tracks(key, encode_album(artist or "", album))
 
 
+def genre_tracks(key, tag, limit=20):
+    try:
+        payload = api(key, "tag.gettoptracks", tag=tag, limit=limit)
+        tracks = ((payload.get("tracks") or {}).get("track") or [])
+    except Exception:
+        tracks = []
+    items = []
+    for track in tracks:
+        name = track.get("name")
+        raw_artist = track.get("artist")
+        who = (raw_artist.get("name") if isinstance(raw_artist, dict) else raw_artist) or "?"
+        if name:
+            items.append(as_item(who, name))
+    return with_art(items)
+
+
 def similar_tracks(key, raw_track, limit=10):
     artist, title = decode_track(raw_track)
     if not title:
@@ -732,6 +750,11 @@ class Handler(BaseHTTPRequestHandler):
                     if not value:
                         return self._json({"metas": []})
                     return self._json({"metas": album_tracks(key, value)})
+                if catalog_id == "genre":
+                    value = extra.split("=", 1)[1] if "=" in extra else ""
+                    if not value:
+                        return self._json({"metas": []})
+                    return self._json({"metas": genre_tracks(key, value)})
                 if catalog_id in ("albumfortrack", "similar"):
                     value = extra.split("=", 1)[1] if "=" in extra else ""
                     if not value:
