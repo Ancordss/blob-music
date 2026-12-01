@@ -39,11 +39,24 @@ Spanish is available; pick it on first launch or in Settings → General.
 
 ## Install (macOS 14+)
 
-1. Download `BlobMusic-<version>-macos.zip` from
-   [Releases](../../releases/latest) and unzip it.
-2. Move `BlobMusic.app` to Applications.
-3. The build is signed ad-hoc, not notarized. On first launch, right-click the
-   app → **Open**, or run `xattr -dr com.apple.quarantine /Applications/BlobMusic.app`.
+Download `BlobMusic-<version>-macos.dmg` from
+[Releases](../../releases/latest), or run it end to end:
+
+```sh
+curl -L -o /tmp/BlobMusic.dmg \
+  https://github.com/Ancordss/blob-music/releases/latest/download/BlobMusic-1.0.0-macos.dmg
+hdiutil attach /tmp/BlobMusic.dmg
+cp -R "/Volumes/BlobMusic 1.0.0/BlobMusic.app" /Applications/
+hdiutil detach "/Volumes/BlobMusic 1.0.0"
+xattr -dr com.apple.quarantine /Applications/BlobMusic.app
+open /Applications/BlobMusic.app
+```
+
+There is also a `BlobMusic-<version>-macos.zip` with the same `.app` if you
+prefer not to mount a disk image. `BlobMusic.sha256` covers both files.
+
+The build is signed ad-hoc, not notarized, so Gatekeeper blocks the first launch:
+right-click the app → **Open**, or run the `xattr` line above once.
 
 Then start the demo plugins (see below). Without plugins the app has nothing to
 show; it is a player, not a catalog.

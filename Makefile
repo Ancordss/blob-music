@@ -31,6 +31,7 @@ VERSION ?= 1.0.0
 BUILD ?= 1
 APP := .build/BlobMusic.app
 ZIP := .build/BlobMusic-$(VERSION)-macos.zip
+DMG := .build/BlobMusic-$(VERSION)-macos.dmg
 
 bundle:
 	swift build --package-path $(PKG) -c release
@@ -49,6 +50,17 @@ bundle:
 	rm -f $(ZIP)
 	ditto -c -k --keepParent $(APP) $(ZIP)
 	@echo "built $(APP) and $(ZIP)"
+
+# DMG con la app y un enlace a /Applications para arrastrar e instalar.
+dmg: bundle
+	rm -rf .build/dmg-staging $(DMG)
+	mkdir -p .build/dmg-staging
+	cp -R $(APP) .build/dmg-staging/BlobMusic.app
+	ln -s /Applications .build/dmg-staging/Applications
+	hdiutil create -volname "BlobMusic $(VERSION)" -srcfolder .build/dmg-staging \
+	  -ov -format UDZO $(DMG)
+	rm -rf .build/dmg-staging
+	@echo "built $(DMG)"
 
 clean:
 	rm -rf $(PKG)/.build
