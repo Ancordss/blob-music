@@ -27,14 +27,19 @@ final class StreamPlayer: ObservableObject {
     observer = player.addPeriodicTimeObserver(
       forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
     ) { [weak self] time in
-      guard let self else { return }
-      let seconds = time.seconds
-      if seconds.isFinite {
-        self.positionMs = Int(seconds * 1000)
-        if seconds > 0.5 { self.stallWork?.cancel() }
-      }
-      if let duration = player.currentItem?.duration.seconds, duration.isFinite, duration > 0 {
-        self.durationMs = Int(duration * 1000)
+      // `queue: .main` guarantees the main thread; this closure is not
+      // actor-annotated, so state must be touched inside the actor.
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let seconds = time.seconds
+        if seconds.isFinite {
+          self.positionMs = Int(seconds * 1000)
+          if seconds > 0.5 { self.stallWork?.cancel() }
+        }
+        if let duration = player.currentItem?.duration.seconds,
+           duration.isFinite, duration > 0 {
+          self.durationMs = Int(duration * 1000)
+        }
       }
     }
     statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
