@@ -146,6 +146,8 @@ final class AppModel: ObservableObject {
   @Published var profile = UserProfile()
   @Published var onboardingVisible = false
   @Published var onboardingGenres: Set<String> = []
+  @Published var onboardingArtists: Set<String> = []
+  @Published var suggestedArtists: [PluginItems.Item] = []
   @Published var forYou: [PluginItems.Item] = []
   @Published var genres: [String] = ["rock", "pop", "hip-hop", "electronic",
                                      "jazz", "r&b", "metal", "indie",
@@ -163,9 +165,29 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func toggleOnboardingArtist(_ id: String) {
+    if onboardingArtists.contains(id) { onboardingArtists.remove(id) }
+    else { onboardingArtists.insert(id) }
+  }
+
+  func loadSuggestedArtists() async {
+    guard suggestedArtists.isEmpty,
+          let plugin = registry.enabled.first(where: { plugin in
+            plugin.manifest.catalogs.contains { $0.type == "artist" && $0.id == "top" }
+          }) else { return }
+    let response = try? await client.catalogs(from: PluginTarget(plugin: plugin),
+                                              type: "artist", id: "top", skip: 0,
+                                              timeout: 20)
+    suggestedArtists = response?.items ?? []
+  }
+
   func finishOnboarding() async {
     let chosen = Array(onboardingGenres)
-    profile = UserProfile(genres: chosen.isEmpty ? ["rock"] : chosen, onboardingDone: true)
+    let picked = suggestedArtists.filter { onboardingArtists.contains($0.id) }
+    profile = UserProfile(genres: chosen.isEmpty ? ["rock"] : chosen,
+                          artists: picked.map(\.id),
+                          artistNames: picked.map(\.name),
+                          onboardingDone: true)
     UserProfileStore.save(profile)
     genres = profile.genres + genres.filter { !profile.genres.contains($0) }
     activeGenre = profile.genres.first ?? "rock"
@@ -182,14 +204,23 @@ final class AppModel: ObservableObject {
     let target = PluginTarget(plugin: plugin)
     var picked: [PluginItems.Item] = []
     var seen = Set<String>()
+
     for genre in profile.genres.prefix(2) {
       let response = try? await client.catalog(from: target, type: "track", id: "genre",
                                                extra: "genre", value: genre, timeout: 20)
-      for item in (response?.items ?? []).shuffled().prefix(8) {
+      for item in (response?.items ?? []).shuffled().prefix(7) {
         if seen.insert(item.id).inserted { picked.append(item) }
       }
     }
-    forYou = Array(picked.prefix(16))
+    for artist in profile.artists.prefix(3) {
+      let response = try? await client.catalog(from: target, type: "track", id: "artisttracks",
+                                               extra: "artist", value: artist, timeout: 20)
+      for item in (response?.items ?? []).shuffled().prefix(4) {
+        if seen.insert(item.id).inserted { picked.append(item) }
+      }
+    }
+
+    forYou = Array(picked.shuffled().prefix(18))
   }
 
   func loadGenre(_ genre: String) async {
@@ -321,6 +352,7 @@ final class AppModel: ObservableObject {
     UserDefaults.standard.set(pluginURLs, forKey: Self.pluginURLsKey)
     await loadCatalogs()
     loadingPlugins = false
+    if onboardingVisible { await loadSuggestedArtists() }
   }
 
   func addPlugin(_ raw: String) async {

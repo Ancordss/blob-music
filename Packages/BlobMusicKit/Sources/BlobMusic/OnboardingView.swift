@@ -1,11 +1,11 @@
 import SwiftUI
+import Core
 
-/// Setup de primera instalación: sin esto no hay recomendaciones afinadas.
-/// El perfil se guarda en el dispositivo (mismo Apple ID comparte más adelante).
+/// Setup de primera instalación a pantalla completa: géneros y artistas.
 struct OnboardingView: View {
   @EnvironmentObject private var model: AppModel
 
-  private let options: [(key: String, label: String)] = [
+  private let genres: [(key: String, label: String)] = [
     ("rock", "Rock"), ("pop", "Pop"), ("hip-hop", "Hip-hop"),
     ("electronic", "Electrónica"), ("jazz", "Jazz"), ("r&b", "R&B"),
     ("metal", "Metal"), ("indie", "Indie"), ("reggaeton", "Reggaetón"),
@@ -14,62 +14,129 @@ struct OnboardingView: View {
 
   var body: some View {
     ZStack {
-      Color.black.opacity(0.25).ignoresSafeArea()
+      Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
+      LinearGradient(colors: [model.backdropBase.opacity(0.75),
+                              model.currentTint.opacity(0.20),
+                              Color.black.opacity(0.55)],
+                     startPoint: .topLeading, endPoint: .bottomTrailing)
+        .ignoresSafeArea()
 
-      VStack(alignment: .leading, spacing: 18) {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("Hola")
-            .font(.system(size: 30, weight: .semibold))
-          Text("Elige los géneros que escuchas. Con eso armamos tus recomendaciones y el orden de búsqueda.")
-            .font(.system(size: 12.5)).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
+      ScrollView(.vertical, showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 30) {
+          VStack(alignment: .leading, spacing: 8) {
+            Text("Bienvenido")
+              .font(.system(size: 38, weight: .semibold))
+            Text("Elige algunos géneros y artistas. Con eso ordenamos tus recomendaciones y la búsqueda.")
+              .font(.system(size: 13)).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
 
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], spacing: 8) {
-          ForEach(options, id: \.key) { option in
-            Button {
-              model.toggleOnboardingGenre(option.key)
-            } label: {
-              HStack(spacing: 6) {
-                Image(systemName: model.onboardingGenres.contains(option.key)
-                      ? "checkmark.circle.fill" : "circle")
-                  .font(.system(size: 11))
-                Text(option.label).font(.system(size: 12.5, weight: .medium))
-                Spacer(minLength: 0)
+          VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Géneros")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
+              ForEach(genres, id: \.key) { genre in
+                let on = model.onboardingGenres.contains(genre.key)
+                Button {
+                  model.toggleOnboardingGenre(genre.key)
+                } label: {
+                  HStack(spacing: 7) {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                      .font(.system(size: 12))
+                    Text(genre.label).font(.system(size: 13, weight: .medium))
+                    Spacer(minLength: 0)
+                  }
+                  .padding(.horizontal, 14).frame(height: 40)
+                  .background(on ? model.currentTint.opacity(0.32) : Color.primary.opacity(0.06),
+                              in: RoundedRectangle(cornerRadius: 11))
+                  .overlay(RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(Color.primary.opacity(0.08)))
+                  .contentShape(RoundedRectangle(cornerRadius: 11))
+                }
+                .buttonStyle(.plain)
               }
-              .padding(.horizontal, 12).frame(height: 38)
-              .background(model.onboardingGenres.contains(option.key)
-                          ? model.currentTint.opacity(0.28) : Color.primary.opacity(0.06),
-                          in: RoundedRectangle(cornerRadius: 10))
-              .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.08)))
-              .contentShape(RoundedRectangle(cornerRadius: 10))
+            }
+          }
+
+          VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Artistas")
+            if model.suggestedArtists.isEmpty {
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("cargando artistas…").font(.system(size: 11)).foregroundStyle(.secondary)
+              }
+            } else {
+              LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 14)], spacing: 16) {
+                ForEach(model.suggestedArtists) { artist in
+                  artistCard(artist)
+                }
+              }
+            }
+          }
+
+          HStack(alignment: .center, spacing: 18) {
+            Text("\(model.onboardingGenres.count) géneros · \(model.onboardingArtists.count) artistas")
+              .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Spacer()
+            Button {
+              Task { await model.finishOnboarding() }
+            } label: {
+              Text("Empezar")
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 34).frame(height: 44)
+                .background(model.currentTint, in: Capsule())
+                .foregroundStyle(.black)
             }
             .buttonStyle(.plain)
+            .disabled(model.onboardingGenres.isEmpty && model.onboardingArtists.isEmpty)
+            .opacity(model.onboardingGenres.isEmpty && model.onboardingArtists.isEmpty ? 0.45 : 1)
           }
+          .padding(.top, 6)
         }
-
-        HStack {
-          Text("\(model.onboardingGenres.count) elegidos")
-            .font(.system(size: 11)).foregroundStyle(.secondary)
-          Spacer()
-          Button("Empezar") {
-            Task { await model.finishOnboarding() }
-          }
-          .buttonStyle(.plain)
-          .font(.system(size: 13, weight: .semibold))
-          .padding(.horizontal, 22).frame(height: 38)
-          .background(model.currentTint.opacity(0.85), in: Capsule())
-          .foregroundStyle(.black)
-          .disabled(model.onboardingGenres.isEmpty)
-          .opacity(model.onboardingGenres.isEmpty ? 0.5 : 1)
-        }
+        .padding(.horizontal, 56)
+        .padding(.top, 54)
+        .padding(.bottom, 44)
+        .frame(maxWidth: 980, alignment: .leading)
       }
-      .padding(26)
-      .frame(maxWidth: 560)
-      .glassPanel(base: model.backdropBase, tint: model.currentTint, corner: 24)
-      .padding(40)
     }
     .transition(.opacity)
+    .task { await model.loadSuggestedArtists() }
+  }
+
+  private func sectionTitle(_ text: String) -> some View {
+    Text(text)
+      .font(.system(size: 11, weight: .semibold))
+      .tracking(1.2)
+      .foregroundStyle(.secondary)
+  }
+
+  private func artistCard(_ artist: PluginItems.Item) -> some View {
+    let on = model.onboardingArtists.contains(artist.id)
+    return Button {
+      model.toggleOnboardingArtist(artist.id)
+    } label: {
+      VStack(spacing: 7) {
+        CoverImage(url: artist.poster.flatMap(URL.init(string:)), size: 84,
+                   cornerRadius: 42, seed: artist.name)
+          .overlay(
+            Circle().strokeBorder(on ? model.currentTint : Color.clear, lineWidth: 2.5)
+          )
+          .overlay(alignment: .bottomTrailing) {
+            if on {
+              Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 17))
+                .foregroundStyle(model.currentTint)
+                .background(Circle().fill(Color.black.opacity(0.55)).padding(2))
+                .offset(x: 2, y: 2)
+            }
+          }
+        Text(artist.name)
+          .font(.system(size: 11.5, weight: on ? .semibold : .regular))
+          .lineLimit(1)
+          .foregroundStyle(on ? Color.primary : Color.secondary)
+      }
+      .frame(width: 104)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 }

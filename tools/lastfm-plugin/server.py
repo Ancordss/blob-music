@@ -118,6 +118,7 @@ MANIFEST = {
         {"type": "album", "id": "top", "name": "Top álbumes"},
         {"type": "album", "id": "search", "name": "Buscar álbumes",
          "extra": [{"name": "search", "isRequired": True}]},
+        {"type": "artist", "id": "top", "name": "Artistas populares"},
         {"type": "artist", "id": "search", "name": "Buscar artistas",
          "extra": [{"name": "search", "isRequired": True}]},
         {"type": "track", "id": "albumfortrack", "name": "Del álbum",
@@ -718,6 +719,11 @@ class Handler(BaseHTTPRequestHandler):
             extra = parts[3].removesuffix(".json") if len(parts) > 3 else ""
             try:
                 term = extra.split("=", 1)[1] if "=" in extra else ""
+                if catalog_id == "top":
+                    payload = api(key, "chart.gettopartists", limit=12)
+                    artists = ((payload.get("artists") or {}).get("artist") or [])
+                    return self._json({"metas": [as_artist(a.get("name"), a.get("image"))
+                                                 for a in artists if a.get("name")]})
                 if catalog_id == "search" and term.strip():
                     return self._json({"metas": search_artists(key, term.strip())})
                 return self._json({"metas": []})

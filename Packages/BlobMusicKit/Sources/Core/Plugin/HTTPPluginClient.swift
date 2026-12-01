@@ -20,8 +20,16 @@ public struct HTTPPluginClient: PluginClient {
 
   public func catalogs(from target: PluginTarget, type: String, id: String,
                        skip: Int) async throws -> PluginItems {
+    try await catalogs(from: target, type: type, id: id, skip: skip, timeout: nil)
+  }
+
+  /// Igual que `catalogs`, con deadline propio para catálogos que resuelven
+  /// portadas (pueden tardar más que los 5 s por defecto).
+  public func catalogs(from target: PluginTarget, type: String, id: String,
+                       skip: Int, timeout: TimeInterval?) async throws -> PluginItems {
     try await get(PluginItems.self,
-                  PluginRequest.catalog(target.base, type: type, id: id, skip: skip), target)
+                  PluginRequest.catalog(target.base, type: type, id: id, skip: skip),
+                  target, timeout: timeout)
   }
 
   public func streams(from target: PluginTarget, type: String,
