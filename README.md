@@ -149,8 +149,3 @@ docs/                    ADRs, screenshots and protocol notes
 ```
 
 Tests: `swift test --package-path Packages/BlobMusicKit`.
-
-## License
-
-TBD before the first public release. The demo plugins are examples provided as
-is, without warranty.
